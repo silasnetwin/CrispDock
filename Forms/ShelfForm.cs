@@ -1323,7 +1323,12 @@ public sealed class ShelfForm : Form
         var paths = singleItem != null
             ? new[] { singleItem.FullPath }
             : _items.Select(i => i.FullPath).Where(p => File.Exists(p) || Directory.Exists(p)).Distinct(StringComparer.OrdinalIgnoreCase).ToArray();
-        if (paths.Length == 0) return;
+        if (paths.Length == 0)
+        {
+            MessageBox.Show(this, "Keine gültigen Dateien zum Ziehen gefunden.", "CrispDock",
+                MessageBoxButtons.OK, MessageBoxIcon.Information);
+            return;
+        }
 
         try
         {
