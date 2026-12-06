@@ -23,21 +23,7 @@ internal sealed class CrispDockContext : ApplicationContext
         // Force handle creation so BeginInvoke works and the form is ready.
         _ = _shelf.Handle;
 
-        _menu = new ContextMenuStrip
-        {
-            ShowImageMargin = false,
-            Renderer = new DarkMenuRenderer()
-        };
-
-        var openItem = new ToolStripMenuItem("Shelf öffnen", null, (_, _) => ShowShelfAtCursor());
-        var settingsItem = new ToolStripMenuItem("Einstellungen...", null, (_, _) => OpenSettings());
-        var exitItem = new ToolStripMenuItem("Beenden", null, (_, _) => ExitApp());
-
-        _menu.Items.Add(openItem);
-        _menu.Items.Add(new ToolStripSeparator());
-        _menu.Items.Add(settingsItem);
-        _menu.Items.Add(new ToolStripSeparator());
-        _menu.Items.Add(exitItem);
+        _menu = BuildMenu();
 
         _trayIcon = new NotifyIcon
         {
@@ -67,13 +53,25 @@ internal sealed class CrispDockContext : ApplicationContext
             string? exe = Environment.ProcessPath;
             if (!string.IsNullOrWhiteSpace(exe) && File.Exists(exe))
             {
-                var icon = Icon.ExtractAssociatedIcon(exe);
-                if (icon != null) return icon;
+                using var icon = Icon.ExtractAssociatedIcon(exe);
+                if (icon != null)
+                    return new Icon(icon, SystemInformation.SmallIconSize);
             }
         }
         catch { }
 
         return SystemIcons.Application;
+    }
+
+    private ContextMenuStrip BuildMenu()
+    {
+        var hotkey = _settings.HotkeyEnabled ? _settings.HotkeyDisplay : null;
+        return TrayMenu.Create(
+            new TrayMenuItem("Shelf öffnen", TrayIconKind.Dock, ShowShelfAtCursor, shortcutHint: hotkey, bold: true),
+            new TrayMenuItem("Einstellungen...", TrayIconKind.Settings, OpenSettings),
+            TrayMenu.Separator(),
+            new TrayMenuItem("Beenden", TrayIconKind.Power, ExitApp)
+        );
     }
 
     private void OnShakeDetected(Point screenPoint)
@@ -150,6 +148,13 @@ internal sealed class CrispDockContext : ApplicationContext
         if (save)
         {
             try { SettingsStore.Save(_settings); } catch { /* ignore */ }
+        }
+
+        if (_trayIcon != null)
+        {
+            var oldMenu = _trayIcon.ContextMenuStrip;
+            _trayIcon.ContextMenuStrip = BuildMenu();
+            oldMenu?.Dispose();
         }
     }
 
