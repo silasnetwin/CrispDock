@@ -7,7 +7,7 @@ namespace CrispDock;
 internal sealed class CrispDockContext : ApplicationContext
 {
     private readonly NotifyIcon _trayIcon;
-    private readonly ContextMenuStrip _menu;
+    private readonly Form _menuOwner;
     private readonly ShelfForm _shelf;
     private readonly MouseHook _mouseHook;
     private readonly HotkeyManager _hotkeyManager;
@@ -23,14 +23,26 @@ internal sealed class CrispDockContext : ApplicationContext
         // Force handle creation so BeginInvoke works and the form is ready.
         _ = _shelf.Handle;
 
-        _menu = BuildMenu();
+        _menuOwner = new Form
+        {
+            ShowInTaskbar = false,
+            FormBorderStyle = FormBorderStyle.None,
+            StartPosition = FormStartPosition.Manual,
+            Location = new Point(-32000, -32000),
+            Size = new Size(1, 1)
+        };
+        _ = _menuOwner.Handle;
 
         _trayIcon = new NotifyIcon
         {
             Text = "CrispDock",
             Icon = LoadAppIcon(),
-            Visible = true,
-            ContextMenuStrip = _menu
+            Visible = true
+        };
+        _trayIcon.MouseUp += (_, e) =>
+        {
+            if (e.Button == MouseButtons.Right)
+                ShowNativeMenu();
         };
         _trayIcon.DoubleClick += (_, _) => ShowShelfAtCursor();
 
@@ -63,22 +75,29 @@ internal sealed class CrispDockContext : ApplicationContext
         return SystemIcons.Application;
     }
 
-    private ContextMenuStrip BuildMenu()
+    private void ShowNativeMenu()
     {
-        var menu = new ContextMenuStrip
+        const uint CMD_OPEN = 1;
+        const uint CMD_SETTINGS = 2;
+        const uint CMD_EXIT = 3;
+
+        string hotkey = _settings.HotkeyEnabled ? $"\t{_settings.HotkeyDisplay}" : string.Empty;
+        var selected = NativeTrayMenu.Show(_menuOwner.Handle,
+            new NativeTrayMenu.MenuItem(CMD_OPEN, $"Shelf öffnen{hotkey}"),
+            new NativeTrayMenu.MenuItem(0, string.Empty, Separator: true),
+            new NativeTrayMenu.MenuItem(CMD_SETTINGS, "Einstellungen..."),
+            new NativeTrayMenu.MenuItem(0, string.Empty, Separator: true),
+            new NativeTrayMenu.MenuItem(CMD_EXIT, "Beenden")
+        );
+
+        switch (selected)
         {
-            ShowImageMargin = false,
-            RenderMode = ToolStripRenderMode.System
-        };
-
-        menu.Items.Add(new ToolStripMenuItem("Shelf öffnen", null, (_, _) => ShowShelfAtCursor()));
-        menu.Items.Add(new ToolStripSeparator());
-        menu.Items.Add(new ToolStripMenuItem("Einstellungen...", null, (_, _) => OpenSettings()));
-        menu.Items.Add(new ToolStripSeparator());
-        menu.Items.Add(new ToolStripMenuItem("Beenden", null, (_, _) => ExitApp()));
-
-        return menu;
+            case CMD_OPEN: ShowShelfAtCursor(); break;
+            case CMD_SETTINGS: OpenSettings(); break;
+            case CMD_EXIT: ExitApp(); break;
+        }
     }
+
 
     private void OnShakeDetected(Point screenPoint)
     {
@@ -156,12 +175,7 @@ internal sealed class CrispDockContext : ApplicationContext
             try { SettingsStore.Save(_settings); } catch { /* ignore */ }
         }
 
-        if (_trayIcon != null)
-        {
-            var oldMenu = _trayIcon.ContextMenuStrip;
-            _trayIcon.ContextMenuStrip = BuildMenu();
-            oldMenu?.Dispose();
-        }
+        // menu is native Win32 popup (built on demand)
     }
 
     private void ExitApp()
@@ -205,6 +219,6 @@ internal sealed class CrispDockContext : ApplicationContext
         }
         catch { }
 
-        try { _menu.Dispose(); } catch { }
+        try { _menuOwner.Dispose(); } catch { }
     }
 }
