@@ -893,6 +893,10 @@ public sealed class ShelfForm : Form
             string trimmed = text.Trim();
             if (string.IsNullOrWhiteSpace(trimmed)) return false;
 
+            // If the text is a local path (or file:// URI), add it as a real file/folder item.
+            if (TryResolveLocalPathFromText(trimmed, out var localPath))
+                return AddPathItem(localPath);
+
             if (IsSingleUrl(trimmed, out var url, out var nameFromUrl))
             {
                 string path = TempFileManager.CreateTempPath(".url", nameFromUrl);
@@ -926,6 +930,41 @@ public sealed class ShelfForm : Form
             }
         }
         catch (Exception ex) { Debug.WriteLine("Text drop failed: " + ex); return false; }
+    }
+
+    private static bool TryResolveLocalPathFromText(string text, out string localPath)
+    {
+        localPath = string.Empty;
+        if (string.IsNullOrWhiteSpace(text)) return false;
+        if (text.Contains('\n') || text.Contains('\r')) return false;
+
+        string candidate = text.Trim().Trim('"');
+
+        if (Uri.TryCreate(candidate, UriKind.Absolute, out var uri) && uri.IsFile)
+        {
+            candidate = uri.LocalPath;
+        }
+
+        // Avoid treating generic URLs as local paths.
+        if (Uri.TryCreate(candidate, UriKind.Absolute, out var uri2) && !uri2.IsFile)
+            return false;
+
+        try
+        {
+            candidate = Path.GetFullPath(candidate);
+        }
+        catch
+        {
+            return false;
+        }
+
+        if (File.Exists(candidate) || Directory.Exists(candidate))
+        {
+            localPath = candidate;
+            return true;
+        }
+
+        return false;
     }
 
     private static bool IsSingleUrl(string text, out string url, out string name)
