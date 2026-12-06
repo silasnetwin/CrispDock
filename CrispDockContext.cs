@@ -67,6 +67,8 @@ internal sealed class CrispDockContext : ApplicationContext
     {
         var hotkey = _settings.HotkeyEnabled ? TrayMenu.FormatShortcut(_settings.HotkeyDisplay) : null;
         return TrayMenu.Create(
+            new TrayHeaderItem("CrispDock", "v1.0"),
+            TrayMenu.Separator(),
             new TrayMenuItem("Shelf öffnen", ShowShelfAtCursor, shortcutHint: hotkey),
             TrayMenu.Separator(),
             new TrayMenuItem("Einstellungen...", OpenSettings),
