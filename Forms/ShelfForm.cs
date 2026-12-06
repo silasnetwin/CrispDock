@@ -1320,13 +1320,18 @@ public sealed class ShelfForm : Form
     private void BeginDragOut(ShelfItem? singleItem)
     {
         if (_dragOutInProgress) return;
+
         var paths = singleItem != null
             ? new[] { singleItem.FullPath }
             : _items.Select(i => i.FullPath).Where(p => File.Exists(p) || Directory.Exists(p)).Distinct(StringComparer.OrdinalIgnoreCase).ToArray();
+
         if (paths.Length == 0)
         {
-            MessageBox.Show(this, "Keine gültigen Dateien zum Ziehen gefunden.", "CrispDock",
-                MessageBoxButtons.OK, MessageBoxIcon.Information);
+            int removed = RemoveMissingItems();
+            string msg = removed > 0
+                ? "Keine gültigen Dateien zum Ziehen gefunden. Fehlende Einträge wurden entfernt."
+                : "Keine gültigen Dateien zum Ziehen gefunden.";
+            MessageBox.Show(this, msg, "CrispDock", MessageBoxButtons.OK, MessageBoxIcon.Information);
             return;
         }
 
@@ -1344,10 +1349,16 @@ public sealed class ShelfForm : Form
         catch (Exception ex) { Debug.WriteLine("DragOut failed: " + ex); }
         finally { _dragOutInProgress = false; }
     }
-
     private void PackAsZip()
     {
         if (_items.Count == 0) return;
+        RemoveMissingItems();
+        if (_items.Count == 0)
+        {
+            MessageBox.Show(this, "Keine gültigen Dateien zum Packen gefunden.", "CrispDock",
+                MessageBoxButtons.OK, MessageBoxIcon.Information);
+            return;
+        }
 
         string? zipPath = null;
         try
@@ -1456,6 +1467,26 @@ public sealed class ShelfForm : Form
         }
         item.Dispose();
         RefreshItemsUi();
+    }
+
+    private int RemoveMissingItems()
+    {
+        var missing = _items.Where(i => !File.Exists(i.FullPath) && !Directory.Exists(i.FullPath)).ToList();
+        if (missing.Count == 0) return 0;
+
+        foreach (var item in missing)
+        {
+            if (!_items.Remove(item)) continue;
+            if (item.IsTemporary && _ownedTempFiles.Contains(item.FullPath))
+            {
+                _ownedTempFiles.Remove(item.FullPath);
+                TempFileManager.CleanupFiles(new[] { item.FullPath });
+            }
+            item.Dispose();
+        }
+
+        RefreshItemsUi();
+        return missing.Count;
     }
 
     private void ClearItems(bool cleanupTemp)
