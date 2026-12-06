@@ -531,11 +531,11 @@ public sealed class ShelfForm : Form
         using var mainBrush = new SolidBrush(Color.FromArgb(225, 235, 245));
         using var subBrush = new SolidBrush(Color.FromArgb(120, 136, 156));
 
-        var sf = new StringFormat { Alignment = StringAlignment.Center, LineAlignment = StringAlignment.Near };
+        using var sf = new StringFormat { Alignment = StringAlignment.Center, LineAlignment = StringAlignment.Near };
         var textRect = new RectangleF(rect.Left + 8, iconY + iconSize + 16, rect.Width - 16, 28);
         g.DrawString("Dateien hier ablegen", mainFont, mainBrush, textRect, sf);
         var subRect = new RectangleF(rect.Left + 8, iconY + iconSize + 40, rect.Width - 16, 22);
-        g.DrawString("Bilder, Links oder Ordner", subFont, subBrush, subRect, sf);
+        g.DrawString("Bilder, Links oder Ordner · Strg+V zum Einfügen", subFont, subBrush, subRect, sf);
 
         if (_dropZoneDragActive)
         {
@@ -1184,7 +1184,7 @@ public sealed class ShelfForm : Form
             using var nameFont = new Font("Segoe UI Semibold", 9.5f, FontStyle.Bold);
             using var nameBrush = new SolidBrush(Text1);
             var nameRect = new RectangleF(50, 10, row.Width - 86, 20);
-            var sf = new StringFormat { Trimming = StringTrimming.EllipsisCharacter, FormatFlags = StringFormatFlags.NoWrap };
+            using var sf = new StringFormat { Trimming = StringTrimming.EllipsisCharacter, FormatFlags = StringFormatFlags.NoWrap };
             g.DrawString(item.DisplayName, nameFont, nameBrush, nameRect, sf);
 
             // Size/type
