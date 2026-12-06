@@ -65,14 +65,19 @@ internal sealed class CrispDockContext : ApplicationContext
 
     private ContextMenuStrip BuildMenu()
     {
-        var hotkey = _settings.HotkeyEnabled ? TrayMenu.FormatShortcut(_settings.HotkeyDisplay) : null;
-        return TrayMenu.Create(
-            new TrayMenuItem("Shelf öffnen", ShowShelfAtCursor, shortcutHint: hotkey),
-            TrayMenu.Separator(),
-            new TrayMenuItem("Einstellungen...", OpenSettings),
-            TrayMenu.Separator(),
-            new TrayMenuItem("Beenden", ExitApp)
-        );
+        var menu = new ContextMenuStrip
+        {
+            ShowImageMargin = false,
+            RenderMode = ToolStripRenderMode.System
+        };
+
+        menu.Items.Add(new ToolStripMenuItem("Shelf öffnen", null, (_, _) => ShowShelfAtCursor()));
+        menu.Items.Add(new ToolStripSeparator());
+        menu.Items.Add(new ToolStripMenuItem("Einstellungen...", null, (_, _) => OpenSettings()));
+        menu.Items.Add(new ToolStripSeparator());
+        menu.Items.Add(new ToolStripMenuItem("Beenden", null, (_, _) => ExitApp()));
+
+        return menu;
     }
 
     private void OnShakeDetected(Point screenPoint)

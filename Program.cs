@@ -6,6 +6,22 @@ namespace CrispDock;
 
 internal static class Program
 {
+    [System.Runtime.InteropServices.DllImport("uxtheme.dll", EntryPoint = "#135", SetLastError = true)]
+    private static extern int SetPreferredAppMode(int preferredAppMode);
+
+    [System.Runtime.InteropServices.DllImport("uxtheme.dll", EntryPoint = "#136", SetLastError = true)]
+    private static extern void FlushMenuThemes();
+
+    internal static void EnableNativeDarkMenus()
+    {
+        try
+        {
+            SetPreferredAppMode(2); // ForceDark
+            FlushMenuThemes();
+        }
+        catch { }
+    }
+
     [STAThread]
     private static void Main()
     {
@@ -16,6 +32,7 @@ internal static class Program
         }
 
         ApplicationConfiguration.Initialize();
+        EnableNativeDarkMenus();
         TempFileManager.CleanupStaleTempFiles();
 
         var settings = SettingsStore.Load();
