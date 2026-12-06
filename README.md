@@ -99,7 +99,7 @@ CrispDock is built for the small but constant friction of moving files between f
 - [.NET 10 SDK](https://dotnet.microsoft.com/download)
 
 ```powershell
-git clone https://github.com/syphon161/CrispDock.git
+git clone https://github.com/silasnetwin/CrispDock.git
 cd CrispDock
 dotnet build -c Release
 ```
