@@ -76,6 +76,7 @@ CrispDock is built for the small but constant friction of moving files between f
 | Open shelf (shake) | Hold left mouse button and shake left-right while dragging |
 | Open shelf (tray) | Tray icon menu -> *Shelf öffnen* / double-click tray icon |
 | Add items | Drop files, folders, images, text, or URLs onto the shelf |
+| Paste items | `Ctrl + V` |
 | Drag out all items | Press and drag the **Alle ziehen** handle |
 | Drag out one item | Press and drag an item card |
 | Remove one item | Click the `✕` on an item card |
@@ -98,7 +99,7 @@ CrispDock is built for the small but constant friction of moving files between f
 - [.NET 10 SDK](https://dotnet.microsoft.com/download)
 
 ```powershell
-git clone https://github.com/silasnetwin/CrispDock.git
+git clone https://github.com/syphon161/CrispDock.git
 cd CrispDock
 dotnet build -c Release
 ```

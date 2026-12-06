@@ -114,10 +114,10 @@ internal sealed class CrispDockContext : ApplicationContext
 
     private void ApplySettings(AppSettings settings)
     {
-        ApplySettings(settings, save: false);
+        ApplySettings(settings, save: false, showFeedback: true);
     }
 
-    private void ApplySettings(AppSettings settings, bool save)
+    private void ApplySettings(AppSettings settings, bool save, bool showFeedback = false)
     {
         _settings = settings;
 
@@ -137,10 +137,8 @@ internal sealed class CrispDockContext : ApplicationContext
         if (_settings.HotkeyEnabled)
         {
             bool ok = _hotkeyManager.Register(_settings.HotkeyModifiers, _settings.HotkeyKey);
-            if (!ok)
+            if (!ok && showFeedback)
             {
-                // Don't spam on startup; only show if settings form triggered it.
-                // We'll show a balloon tip for feedback.
                 _trayIcon.ShowBalloonTip(2500, "CrispDock",
                     "Der globale Hotkey konnte nicht registriert werden. Bitte in den Einstellungen einen anderen wählen.",
                     ToolTipIcon.Warning);

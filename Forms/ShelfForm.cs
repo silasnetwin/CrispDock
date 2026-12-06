@@ -284,7 +284,80 @@ public sealed class ShelfForm : Form
             CloseShelf(userRequested: true);
             return true;
         }
+
+        if (keyData == (Keys.Control | Keys.V))
+        {
+            if (TryPasteFromClipboard())
+                return true;
+        }
+
         return base.ProcessCmdKey(ref msg, keyData);
+    }
+
+    private bool TryPasteFromClipboard()
+    {
+        try
+        {
+            if (Clipboard.ContainsFileDropList())
+            {
+                var files = Clipboard.GetFileDropList();
+                int added = 0;
+                foreach (string? path in files)
+                {
+                    if (!string.IsNullOrWhiteSpace(path) && AddPathItem(path))
+                        added++;
+                }
+                if (added > 0)
+                {
+                    RefreshItemsUi();
+                    return true;
+                }
+            }
+
+            if (Clipboard.ContainsImage())
+            {
+                var image = Clipboard.GetImage();
+                if (image is Bitmap bmp)
+                {
+                    using (bmp)
+                    {
+                        if (AddBitmapItem(bmp))
+                        {
+                            RefreshItemsUi();
+                            return true;
+                        }
+                    }
+                }
+                else if (image != null)
+                {
+                    using (image)
+                    using (var bmp2 = new Bitmap(image))
+                    {
+                        if (AddBitmapItem(bmp2))
+                        {
+                            RefreshItemsUi();
+                            return true;
+                        }
+                    }
+                }
+            }
+
+            if (Clipboard.ContainsText())
+            {
+                string text = Clipboard.GetText();
+                if (!string.IsNullOrWhiteSpace(text) && AddTextItem(text))
+                {
+                    RefreshItemsUi();
+                    return true;
+                }
+            }
+        }
+        catch (Exception ex)
+        {
+            Debug.WriteLine("Clipboard paste failed: " + ex);
+        }
+
+        return false;
     }
 
     private void ShelfForm_KeyDown(object? sender, KeyEventArgs e)
@@ -1231,25 +1304,40 @@ public sealed class ShelfForm : Form
     private void PackAsZip()
     {
         if (_items.Count == 0) return;
+
+        string? zipPath = null;
         try
         {
             string zipName = $"CrispDock_{DateTime.Now:yyyyMMdd_HHmmss}";
-            string zipPath = TempFileManager.CreateTempPath(".zip", zipName);
+            zipPath = TempFileManager.CreateTempPath(".zip", zipName);
             if (File.Exists(zipPath)) File.Delete(zipPath);
 
+            int addedEntries = 0;
             using (var archive = ZipFile.Open(zipPath, ZipArchiveMode.Create))
             {
                 var usedNames = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
                 foreach (var item in _items)
                 {
                     if (Directory.Exists(item.FullPath))
+                    {
                         AddDirectoryToZip(archive, item.FullPath, Path.GetFileName(item.FullPath.TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar)), usedNames);
+                        addedEntries++;
+                    }
                     else if (File.Exists(item.FullPath))
                     {
                         string entryName = MakeUniqueEntryName(Path.GetFileName(item.FullPath), usedNames);
                         archive.CreateEntryFromFile(item.FullPath, entryName, CompressionLevel.Fastest);
+                        addedEntries++;
                     }
                 }
+            }
+
+            if (addedEntries == 0 || !File.Exists(zipPath))
+            {
+                try { if (zipPath != null && File.Exists(zipPath)) File.Delete(zipPath); } catch { }
+                MessageBox.Show(this, "Es gibt keine gültigen Dateien zum Packen.", "CrispDock",
+                    MessageBoxButtons.OK, MessageBoxIcon.Information);
+                return;
             }
 
             CleanupOwnedTempFilesExcept(null);
@@ -1270,6 +1358,7 @@ public sealed class ShelfForm : Form
         }
         catch (Exception ex)
         {
+            try { if (zipPath != null && File.Exists(zipPath)) File.Delete(zipPath); } catch { }
             Debug.WriteLine("ZIP packing failed: " + ex);
             MessageBox.Show(this, "Die ZIP-Datei konnte nicht erstellt werden.\n\n" + ex.Message,
                 "CrispDock", MessageBoxButtons.OK, MessageBoxIcon.Warning);
