@@ -65,12 +65,13 @@ internal sealed class CrispDockContext : ApplicationContext
 
     private ContextMenuStrip BuildMenu()
     {
-        var hotkey = _settings.HotkeyEnabled ? _settings.HotkeyDisplay : null;
+        var hotkey = _settings.HotkeyEnabled ? TrayMenu.FormatShortcut(_settings.HotkeyDisplay) : null;
         return TrayMenu.Create(
-            new TrayMenuItem("Shelf öffnen", TrayIconKind.Dock, ShowShelfAtCursor, shortcutHint: hotkey, bold: true),
-            new TrayMenuItem("Einstellungen...", TrayIconKind.Settings, OpenSettings),
+            new TrayMenuItem("Shelf öffnen", ShowShelfAtCursor, shortcutHint: hotkey),
             TrayMenu.Separator(),
-            new TrayMenuItem("Beenden", TrayIconKind.Power, ExitApp)
+            new TrayMenuItem("Einstellungen...", OpenSettings),
+            TrayMenu.Separator(),
+            new TrayMenuItem("Beenden", ExitApp)
         );
     }
 
