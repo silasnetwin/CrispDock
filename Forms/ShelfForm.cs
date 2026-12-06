@@ -67,6 +67,16 @@ public sealed class ShelfForm : Form
     private bool _clearHover;
     private bool _dropZoneDragActive;
 
+    // Custom scroll
+    private int _scrollOffset;
+    private int _contentHeight;
+    private bool _scrollThumbHover;
+    private bool _scrollThumbDragging;
+    private int _scrollDragStartY;
+    private int _scrollDragStartOffset;
+    private const int ScrollThumbWidth = 4;
+    private const int ScrollMinThumbHeight = 24;
+
     private bool _allowRealClose;
 
     public ShelfForm(AppSettings settings)
@@ -138,10 +148,16 @@ public sealed class ShelfForm : Form
         _itemsHost = new Panel
         {
             Dock = DockStyle.Fill,
-            AutoScroll = true,
+            AutoScroll = false,
             BackColor = Bg,
             Visible = false
         };
+        _itemsHost.Paint += ItemsHost_Paint;
+        _itemsHost.MouseWheel += ItemsHost_MouseWheel;
+        _itemsHost.MouseDown += ItemsHost_MouseDown;
+        _itemsHost.MouseMove += ItemsHost_MouseMove;
+        _itemsHost.MouseUp += ItemsHost_MouseUp;
+        _itemsHost.MouseLeave += (_, _) => { if (_scrollThumbHover) { _scrollThumbHover = false; _itemsHost.Invalidate(); } };
         WireDragDrop(_itemsHost);
 
         _contentHost.Controls.Add(_itemsHost);
@@ -866,21 +882,26 @@ public sealed class ShelfForm : Form
         _itemsHost.SuspendLayout();
         _itemsHost.Controls.Clear();
 
+        _contentHeight = 0;
         int y = 2;
-        int rowWidth = Math.Max(120, _itemsHost.ClientSize.Width - 4);
         foreach (var item in _items)
         {
-            var row = CreateItemRow(item, rowWidth);
+            // width will be set by LayoutItemRows
+            var row = CreateItemRow(item, 100);
+            row.Tag = item;
             row.Location = new Point(2, y);
-            row.Width = rowWidth;
-            row.Anchor = AnchorStyles.Top | AnchorStyles.Left | AnchorStyles.Right;
             _itemsHost.Controls.Add(row);
             y += row.Height + 8;
         }
+        _contentHeight = y > 2 ? y - 6 : 0; // total content height
+
+        ClampScrollOffset();
+        LayoutItemRows();
 
         _itemsHost.ResumeLayout();
         UpdateEmptyState();
         _header.Invalidate();
+        _itemsHost.Invalidate();
     }
 
     private void UpdateEmptyState()
@@ -892,13 +913,154 @@ public sealed class ShelfForm : Form
         _header.Invalidate();
     }
 
+    private int GetItemsViewportHeight() => Math.Max(0, _itemsHost.ClientSize.Height);
+
+    private bool NeedsScrollBar() => _contentHeight > GetItemsViewportHeight() + 1;
+
+    private int MaxScrollOffset() => Math.Max(0, _contentHeight - GetItemsViewportHeight());
+
+    private void ClampScrollOffset()
+    {
+        _scrollOffset = Math.Clamp(_scrollOffset, 0, MaxScrollOffset());
+    }
+
+    private Rectangle GetScrollThumbRect()
+    {
+        int viewport = GetItemsViewportHeight();
+        if (viewport <= 0 || _contentHeight <= viewport) return Rectangle.Empty;
+
+        int trackHeight = Math.Max(0, viewport - 8);
+        if (trackHeight <= 0) return Rectangle.Empty;
+
+        int thumbHeight = Math.Max(ScrollMinThumbHeight, (int)Math.Round((double)viewport / _contentHeight * trackHeight));
+        thumbHeight = Math.Min(trackHeight, thumbHeight);
+
+        int maxScroll = MaxScrollOffset();
+        int travel = Math.Max(1, trackHeight - thumbHeight);
+        int thumbY = 4 + (maxScroll == 0 ? 0 : (int)Math.Round((double)_scrollOffset / maxScroll * travel));
+
+        int x = _itemsHost.ClientSize.Width - ScrollThumbWidth - 3;
+        return new Rectangle(x, thumbY, ScrollThumbWidth, thumbHeight);
+    }
+
+    private void LayoutItemRows()
+    {
+        bool needsScroll = NeedsScrollBar();
+        int rightMargin = needsScroll ? 12 : 4;
+        int rowWidth = Math.Max(120, _itemsHost.ClientSize.Width - rightMargin);
+        int y = 2 - _scrollOffset;
+
+        foreach (Control c in _itemsHost.Controls)
+        {
+            c.Location = new Point(2, y);
+            c.Width = rowWidth;
+            y += c.Height + 8;
+        }
+    }
+
+    private void ItemsHost_Paint(object? sender, PaintEventArgs e)
+    {
+        if (!NeedsScrollBar()) return;
+        var thumb = GetScrollThumbRect();
+        if (thumb == Rectangle.Empty) return;
+
+        var g = e.Graphics;
+        g.SmoothingMode = SmoothingMode.AntiAlias;
+        Color color = _scrollThumbDragging || _scrollThumbHover
+            ? Color.FromArgb(0, 229, 255)   // #00E5FF
+            : Color.FromArgb(51, 65, 85);    // #334155
+        using var brush = new SolidBrush(color);
+        using var path = RoundedRect(thumb, 2);
+        g.FillPath(brush, path);
+    }
+
+    private void ItemsHost_MouseWheel(object? sender, MouseEventArgs e)
+    {
+        ScrollItemsBy(-e.Delta);
+    }
+
+    protected override void OnMouseWheel(MouseEventArgs e)
+    {
+        base.OnMouseWheel(e);
+        if (_itemsHost.Visible && !_dropZone.Visible)
+        {
+            ScrollItemsBy(-e.Delta);
+        }
+    }
+
+    private void ScrollItemsBy(int delta)
+    {
+        if (!NeedsScrollBar()) return;
+        // delta is in wheel units; scale to pixels
+        int step = SystemInformation.MouseWheelScrollLines;
+        if (step <= 0) step = 3;
+        int pixels = (int)Math.Round((delta / 120.0) * step * 24);
+        if (pixels == 0) pixels = delta > 0 ? 24 : -24;
+        _scrollOffset = Math.Clamp(_scrollOffset + pixels, 0, MaxScrollOffset());
+        LayoutItemRows();
+        _itemsHost.Invalidate();
+    }
+
+    private void ItemsHost_MouseDown(object? sender, MouseEventArgs e)
+    {
+        if (e.Button != MouseButtons.Left || !NeedsScrollBar()) return;
+        var thumb = GetScrollThumbRect();
+        if (thumb.Contains(e.Location))
+        {
+            _scrollThumbDragging = true;
+            _scrollDragStartY = e.Y;
+            _scrollDragStartOffset = _scrollOffset;
+            _itemsHost.Capture = true;
+            _itemsHost.Invalidate();
+        }
+    }
+
+    private void ItemsHost_MouseMove(object? sender, MouseEventArgs e)
+    {
+        if (!NeedsScrollBar()) return;
+
+        if (_scrollThumbDragging)
+        {
+            int viewport = GetItemsViewportHeight();
+            int trackHeight = Math.Max(1, viewport - 8);
+            int thumbHeight = GetScrollThumbRect().Height;
+            int travel = Math.Max(1, trackHeight - thumbHeight);
+            int dy = e.Y - _scrollDragStartY;
+            int maxScroll = MaxScrollOffset();
+            int newOffset = _scrollDragStartOffset + (int)Math.Round((double)dy / travel * maxScroll);
+            _scrollOffset = Math.Clamp(newOffset, 0, maxScroll);
+            LayoutItemRows();
+            _itemsHost.Invalidate();
+            return;
+        }
+
+        bool hover = GetScrollThumbRect().Contains(e.Location);
+        if (hover != _scrollThumbHover)
+        {
+            _scrollThumbHover = hover;
+            _itemsHost.Invalidate();
+        }
+    }
+
+    private void ItemsHost_MouseUp(object? sender, MouseEventArgs e)
+    {
+        if (_scrollThumbDragging)
+        {
+            _scrollThumbDragging = false;
+            _itemsHost.Capture = false;
+            bool hover = GetScrollThumbRect().Contains(e.Location);
+            if (_scrollThumbHover != hover) { _scrollThumbHover = hover; }
+            _itemsHost.Invalidate();
+        }
+    }
+
     private Panel CreateItemRow(ShelfItem item, int width)
     {
         var row = new Panel
         {
             Height = 58,
             Width = width,
-            BackColor = CardBg,
+            BackColor = Bg,
             Margin = new Padding(0, 0, 0, 8),
             Cursor = Cursors.SizeAll,
             Tag = item
@@ -919,7 +1081,6 @@ public sealed class ShelfForm : Form
         {
             if (hovered == on) return;
             hovered = on;
-            row.BackColor = on ? CardHover : CardBg;
             row.Invalidate();
         }
 
@@ -928,9 +1089,13 @@ public sealed class ShelfForm : Form
             var g = e.Graphics;
             g.SmoothingMode = SmoothingMode.AntiAlias;
             g.TextRenderingHint = System.Drawing.Text.TextRenderingHint.ClearTypeGridFit;
+
+            // Fill full rect with parent background first to avoid square corner bleed.
+            g.Clear(Bg);
+
             var rect = new Rectangle(0, 0, row.Width - 1, row.Height - 1);
             using var path = RoundedRect(rect, 10);
-            using var bg = new SolidBrush(row.BackColor);
+            using var bg = new SolidBrush(hovered ? CardHover : CardBg);
             using var border = new Pen(CardBorder, 1);
             g.FillPath(bg, path);
             g.DrawPath(border, path);
@@ -987,6 +1152,8 @@ public sealed class ShelfForm : Form
         row.MouseDown += ItemRow_MouseDown;
         row.MouseMove += ItemRow_MouseMove;
         row.MouseUp += (_, _) => _dragStartPending = false;
+        row.MouseWheel += ItemsHost_MouseWheel;
+        removeBtn.MouseWheel += ItemsHost_MouseWheel;
 
         row.Controls.Add(removeBtn);
         return row;
@@ -1217,10 +1384,11 @@ public sealed class ShelfForm : Form
     {
         base.OnResize(e);
 
-        if (_itemsHost is not null && _itemsHost.Controls.Count > 0)
+        if (_itemsHost is not null)
         {
-            int rowWidth = Math.Max(120, _itemsHost.ClientSize.Width - 4);
-            foreach (Control c in _itemsHost.Controls) c.Width = rowWidth;
+            ClampScrollOffset();
+            LayoutItemRows();
+            _itemsHost.Invalidate();
         }
         if (_closeBtn is not null)
             _closeBtn.Left = ClientRectangle.Width - 38;
