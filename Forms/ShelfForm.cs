@@ -1,0 +1,1278 @@
+using System.Diagnostics;
+using System.Drawing.Drawing2D;
+using System.Drawing.Imaging;
+using System.IO.Compression;
+using System.Runtime.InteropServices;
+using CrispDock.Core;
+using CrispDock.Settings;
+
+namespace CrispDock.Forms;
+
+public sealed class ShelfForm : Form
+{
+    // Win32 / DWM
+    private const int DWMWA_WINDOW_CORNER_PREFERENCE = 33;
+    private const int DWMWA_BORDER_COLOR = 34;
+    private const int DWMWCP_ROUND = 2;
+
+    [DllImport("dwmapi.dll")]
+    private static extern int DwmSetWindowAttribute(IntPtr hwnd, int attr, ref int attrValue, int attrSize);
+
+    private readonly List<ShelfItem> _items = new();
+    private readonly AppSettings _settings;
+    private readonly HashSet<string> _ownedTempFiles = new(StringComparer.OrdinalIgnoreCase);
+
+    // Theme
+    private static readonly Color Bg = Color.FromArgb(20, 24, 32);          // #141820
+    private static readonly Color Border = Color.FromArgb(42, 52, 71);      // #2A3447
+    private static readonly Color CardBg = Color.FromArgb(30, 37, 50);      // #1E2532
+    private static readonly Color CardBorder = Color.FromArgb(46, 56, 77);  // #2E384D
+    private static readonly Color CardHover = Color.FromArgb(38, 48, 66);   // #263042
+    private static readonly Color Text1 = Color.FromArgb(242, 246, 252);
+    private static readonly Color Text2 = Color.FromArgb(148, 160, 180);
+    private static readonly Color Cyan = Color.FromArgb(0, 229, 255);       // #00E5FF
+    private static readonly Color CyanSoft = Color.FromArgb(40, 0, 229, 255);
+
+    // Header
+    private readonly Panel _header;
+    private readonly Panel _closeBtn;
+
+    // Content
+    private readonly Panel _contentHost;
+    private readonly Panel _dropZone;
+    private readonly Panel _itemsHost;
+
+    // Bottom actions
+    private readonly Panel _bottomPanel;
+    private readonly Panel _dragAllButton;
+    private readonly Panel _zipButton;
+    private readonly Panel _clearButton;
+
+    // Fade
+    private System.Windows.Forms.Timer? _fadeTimer;
+    private double _fadeProgress;
+    private const int FadeDurationMs = 170;
+    private const int FadeIntervalMs = 15;
+
+    // Drag-out
+    private bool _dragOutInProgress;
+    private Point _dragStartScreen;
+    private bool _dragStartPending;
+    private ShelfItem? _dragStartItem; // null = all
+
+    // Hover/drag state
+    private bool _closeHover;
+    private bool _dragAllHover;
+    private bool _zipHover;
+    private bool _clearHover;
+    private bool _dropZoneDragActive;
+
+    private bool _allowRealClose;
+
+    public ShelfForm(AppSettings settings)
+    {
+        _settings = settings;
+
+        AutoScaleMode = AutoScaleMode.Dpi;
+        FormBorderStyle = FormBorderStyle.None;
+        StartPosition = FormStartPosition.Manual;
+        ShowInTaskbar = false;
+        TopMost = true;
+        AllowDrop = true;
+        DoubleBuffered = true;
+        KeyPreview = true;
+        BackColor = Bg;
+        ForeColor = Text1;
+        ClientSize = new Size(320, 360);
+        MinimumSize = new Size(320, 360);
+        MaximumSize = new Size(320, 360);
+        Opacity = 0;
+
+        SetStyle(ControlStyles.AllPaintingInWmPaint |
+                 ControlStyles.OptimizedDoubleBuffer |
+                 ControlStyles.ResizeRedraw |
+                 ControlStyles.UserPaint, true);
+
+        // Header
+        _header = new Panel
+        {
+            Dock = DockStyle.Top,
+            Height = 48,
+            BackColor = Bg,
+            Padding = new Padding(0)
+        };
+        _header.Paint += Header_Paint;
+
+        _closeBtn = new Panel
+        {
+            Size = new Size(28, 28),
+            Location = new Point(ClientSize.Width - 38, 10),
+            Anchor = AnchorStyles.Top | AnchorStyles.Right,
+            BackColor = Color.Transparent,
+            Cursor = Cursors.Hand
+        };
+        _closeBtn.Paint += CloseBtn_Paint;
+        _closeBtn.MouseEnter += (_, _) => { _closeHover = true; _closeBtn.Invalidate(); };
+        _closeBtn.MouseLeave += (_, _) => { _closeHover = false; _closeBtn.Invalidate(); };
+        _closeBtn.Click += (_, _) => CloseShelf(userRequested: true);
+        _header.Controls.Add(_closeBtn);
+
+        // Content host
+        _contentHost = new Panel
+        {
+            Dock = DockStyle.Fill,
+            BackColor = Bg,
+            Padding = new Padding(16, 0, 16, 0)
+        };
+
+        _dropZone = new Panel
+        {
+            Dock = DockStyle.Fill,
+            BackColor = Bg,
+            AllowDrop = true,
+            Margin = new Padding(0)
+        };
+        _dropZone.Paint += DropZone_Paint;
+        WireDragDrop(_dropZone);
+
+        _itemsHost = new Panel
+        {
+            Dock = DockStyle.Fill,
+            AutoScroll = true,
+            BackColor = Bg,
+            Visible = false
+        };
+        WireDragDrop(_itemsHost);
+
+        _contentHost.Controls.Add(_itemsHost);
+        _contentHost.Controls.Add(_dropZone);
+
+        // Bottom actions
+        _bottomPanel = new Panel
+        {
+            Dock = DockStyle.Bottom,
+            Height = 118,
+            BackColor = Bg,
+            Padding = new Padding(16, 6, 16, 12),
+            Visible = false
+        };
+
+        const int padding = 16;
+        int innerWidth = ClientSize.Width - (padding * 2);
+        int halfWidth = (innerWidth - 8) / 2;
+
+        _dragAllButton = new Panel
+        {
+            Location = new Point(padding, 6),
+            Size = new Size(innerWidth, 48),
+            Anchor = AnchorStyles.Top | AnchorStyles.Left | AnchorStyles.Right,
+            BackColor = Color.Transparent,
+            Cursor = Cursors.SizeAll
+        };
+        _dragAllButton.Paint += DragAllButton_Paint;
+        _dragAllButton.MouseEnter += (_, _) => { _dragAllHover = true; _dragAllButton.Invalidate(); };
+        _dragAllButton.MouseLeave += (_, _) => { _dragAllHover = false; _dragAllButton.Invalidate(); };
+        _dragAllButton.MouseDown += DragAll_MouseDown;
+        _dragAllButton.MouseMove += DragAll_MouseMove;
+        _dragAllButton.MouseUp += (_, _) => _dragStartPending = false;
+        WireDragDrop(_dragAllButton);
+
+        _zipButton = new Panel
+        {
+            Location = new Point(padding, 62),
+            Size = new Size(halfWidth, 34),
+            Anchor = AnchorStyles.Top | AnchorStyles.Left,
+            BackColor = Color.Transparent,
+            Cursor = Cursors.Hand
+        };
+        _zipButton.Paint += ZipButton_Paint;
+        _zipButton.MouseEnter += (_, _) => { _zipHover = true; _zipButton.Invalidate(); };
+        _zipButton.MouseLeave += (_, _) => { _zipHover = false; _zipButton.Invalidate(); };
+        _zipButton.Click += (_, _) => PackAsZip();
+
+        _clearButton = new Panel
+        {
+            Location = new Point(padding + halfWidth + 8, 62),
+            Size = new Size(halfWidth, 34),
+            Anchor = AnchorStyles.Top | AnchorStyles.Right,
+            BackColor = Color.Transparent,
+            Cursor = Cursors.Hand
+        };
+        _clearButton.Paint += ClearButton_Paint;
+        _clearButton.MouseEnter += (_, _) => { _clearHover = true; _clearButton.Invalidate(); };
+        _clearButton.MouseLeave += (_, _) => { _clearHover = false; _clearButton.Invalidate(); };
+        _clearButton.Click += (_, _) => ClearItems(cleanupTemp: true);
+
+        _bottomPanel.Controls.Add(_dragAllButton);
+        _bottomPanel.Controls.Add(_zipButton);
+        _bottomPanel.Controls.Add(_clearButton);
+
+        Controls.Add(_contentHost);
+        Controls.Add(_bottomPanel);
+        Controls.Add(_header);
+
+        WireDragDrop(this);
+        WireDragDrop(_contentHost);
+
+        KeyDown += ShelfForm_KeyDown;
+        UpdateEmptyState();
+    }
+
+    protected override CreateParams CreateParams
+    {
+        get
+        {
+            const int WS_EX_TOOLWINDOW = 0x00000080;
+            const int WS_EX_TOPMOST = 0x00000008;
+            var cp = base.CreateParams;
+            cp.ExStyle |= WS_EX_TOOLWINDOW | WS_EX_TOPMOST;
+            return cp;
+        }
+    }
+
+    protected override void OnHandleCreated(EventArgs e)
+    {
+        base.OnHandleCreated(e);
+        ApplyDwmRoundCorners();
+    }
+
+    private void ApplyDwmRoundCorners()
+    {
+        try
+        {
+            if (!OperatingSystem.IsWindowsVersionAtLeast(10, 0, 22000)) return;
+            int pref = DWMWCP_ROUND;
+            DwmSetWindowAttribute(Handle, DWMWA_WINDOW_CORNER_PREFERENCE, ref pref, sizeof(int));
+            int borderColor = 0x0047342A; // COLORREF 0x00BBGGRR for #2A3447
+            DwmSetWindowAttribute(Handle, DWMWA_BORDER_COLOR, ref borderColor, sizeof(int));
+        }
+        catch { }
+    }
+
+    protected override void OnShown(EventArgs e)
+    {
+        base.OnShown(e);
+        StartFadeIn();
+    }
+
+    protected override void OnFormClosed(FormClosedEventArgs e)
+    {
+        _fadeTimer?.Stop();
+        _fadeTimer?.Dispose();
+        _fadeTimer = null;
+        base.OnFormClosed(e);
+    }
+
+    protected override bool ProcessCmdKey(ref Message msg, Keys keyData)
+    {
+        if (keyData == Keys.Escape)
+        {
+            CloseShelf(userRequested: true);
+            return true;
+        }
+        return base.ProcessCmdKey(ref msg, keyData);
+    }
+
+    private void ShelfForm_KeyDown(object? sender, KeyEventArgs e)
+    {
+        if (e.KeyCode == Keys.Escape)
+        {
+            e.Handled = true;
+            CloseShelf(userRequested: true);
+        }
+    }
+
+    public void ShowNear(Point screenPoint)
+    {
+        var screen = Screen.FromPoint(screenPoint);
+        var wa = screen.WorkingArea;
+        if (!IsHandleCreated) CreateControl();
+
+        int x = screenPoint.X + 16;
+        int y = screenPoint.Y + 16;
+        if (x + Width > wa.Right) x = screenPoint.X - Width - 12;
+        if (y + Height > wa.Bottom) y = screenPoint.Y - Height - 12;
+        if (x < wa.Left) x = wa.Left + 8;
+        if (y < wa.Top) y = wa.Top + 8;
+        Location = new Point(x, y);
+
+        if (!Visible)
+        {
+            Opacity = 0;
+            Show();
+        }
+        TopMost = true;
+        Activate();
+        StartFadeIn();
+    }
+
+    public void NotifyShake(Point screenPoint)
+    {
+        if (InvokeRequired) { BeginInvoke(() => NotifyShake(screenPoint)); return; }
+        ShowNear(screenPoint);
+    }
+
+    private void StartFadeIn()
+    {
+        _fadeProgress = 0;
+        Opacity = 0;
+        _fadeTimer?.Stop();
+        _fadeTimer ??= new System.Windows.Forms.Timer { Interval = FadeIntervalMs };
+        _fadeTimer.Tick -= FadeTimer_Tick;
+        _fadeTimer.Tick += FadeTimer_Tick;
+        _fadeTimer.Start();
+    }
+
+    private void FadeTimer_Tick(object? sender, EventArgs e)
+    {
+        _fadeProgress += (double)FadeIntervalMs / FadeDurationMs;
+        if (_fadeProgress >= 1)
+        {
+            _fadeProgress = 1;
+            _fadeTimer?.Stop();
+            Opacity = 1;
+            return;
+        }
+        double t = _fadeProgress;
+        double eased = 1 - Math.Pow(1 - t, 3);
+        Opacity = Math.Clamp(eased, 0, 1);
+    }
+
+    protected override void OnPaint(PaintEventArgs e)
+    {
+        base.OnPaint(e);
+        e.Graphics.SmoothingMode = SmoothingMode.AntiAlias;
+        using var pen = new Pen(Border, 1);
+        var rect = new Rectangle(0, 0, ClientSize.Width - 1, ClientSize.Height - 1);
+        using var path = RoundedRect(rect, 10);
+        e.Graphics.DrawPath(pen, path);
+    }
+
+    private void Header_Paint(object? sender, PaintEventArgs e)
+    {
+        var g = e.Graphics;
+        g.SmoothingMode = SmoothingMode.AntiAlias;
+        g.TextRenderingHint = System.Drawing.Text.TextRenderingHint.ClearTypeGridFit;
+
+        // Small cyan dock icon
+        DrawMiniDockIcon(g, new Rectangle(14, 14, 20, 20), Cyan);
+
+        // Title
+        using var titleFont = new Font("Segoe UI Semibold", 11.25f, FontStyle.Bold);
+        using var titleBrush = new SolidBrush(Text1);
+        g.DrawString("CrispDock", titleFont, titleBrush, new PointF(40, 12));
+
+        // Pill badge
+        string countText = _items.Count == 1 ? "1 Element" : $"{_items.Count} Elemente";
+        using var badgeFont = new Font("Segoe UI", 8.25f, FontStyle.Regular);
+        var badgeSize = g.MeasureString(countText, badgeFont);
+        int pillW = (int)badgeSize.Width + 16;
+        int pillH = 20;
+        int pillX = 126;
+        int pillY = 14;
+        var pillRect = new Rectangle(pillX, pillY, pillW, pillH);
+        using (var pillPath = RoundedRect(pillRect, 10))
+        using (var pillBg = new SolidBrush(Color.FromArgb(34, 44, 60)))
+        using (var pillPen = new Pen(Color.FromArgb(55, 72, 95), 1))
+        {
+            g.FillPath(pillBg, pillPath);
+            g.DrawPath(pillPen, pillPath);
+        }
+        using (var badgeBrush = new SolidBrush(Color.FromArgb(170, 190, 210)))
+        {
+            var sf = new StringFormat { Alignment = StringAlignment.Center, LineAlignment = StringAlignment.Center };
+            g.DrawString(countText, badgeFont, badgeBrush, pillRect, sf);
+        }
+
+        // subtle separator line
+        using var sepPen = new Pen(Color.FromArgb(36, 46, 62), 1);
+        g.DrawLine(sepPen, 12, _header.Height - 1, _header.Width - 12, _header.Height - 1);
+    }
+
+    private void CloseBtn_Paint(object? sender, PaintEventArgs e)
+    {
+        var g = e.Graphics;
+        g.SmoothingMode = SmoothingMode.AntiAlias;
+        var rect = new Rectangle(0, 0, _closeBtn.Width - 1, _closeBtn.Height - 1);
+        if (_closeHover)
+        {
+            using var bg = new SolidBrush(Color.FromArgb(52, 40, 46));
+            using var path = RoundedRect(rect, 14);
+            g.FillPath(bg, path);
+        }
+
+        using var pen = new Pen(_closeHover ? Color.FromArgb(255, 120, 130) : Color.FromArgb(150, 160, 175), 1.6f);
+        int cx = _closeBtn.Width / 2;
+        int cy = _closeBtn.Height / 2;
+        int s = 4;
+        g.DrawLine(pen, cx - s, cy - s, cx + s, cy + s);
+        g.DrawLine(pen, cx + s, cy - s, cx - s, cy + s);
+    }
+
+    private void DropZone_Paint(object? sender, PaintEventArgs e)
+    {
+        var g = e.Graphics;
+        g.SmoothingMode = SmoothingMode.AntiAlias;
+        g.TextRenderingHint = System.Drawing.Text.TextRenderingHint.ClearTypeGridFit;
+
+        var rect = new Rectangle(6, 10, _dropZone.ClientSize.Width - 12, _dropZone.ClientSize.Height - 20);
+        if (rect.Width <= 0 || rect.Height <= 0) return;
+
+        using (var path = RoundedRect(rect, 14))
+        {
+            if (_dropZoneDragActive)
+            {
+                using var fill = new SolidBrush(Color.FromArgb(15, 41, 58)); // #0F293A
+                g.FillPath(fill, path);
+            }
+
+            using var pen = new Pen(_dropZoneDragActive ? Cyan : Color.FromArgb(51, 65, 85), 1.6f);
+            pen.DashStyle = DashStyle.Dash;
+            pen.DashPattern = new float[] { 6f, 5f };
+            g.DrawPath(pen, path);
+        }
+
+        // Upload icon
+        int iconSize = 52;
+        int iconX = rect.Left + (rect.Width - iconSize) / 2;
+        int iconY = rect.Top + 56;
+        DrawUploadIcon(g, new Rectangle(iconX, iconY, iconSize, iconSize), _dropZoneDragActive ? Cyan : Color.FromArgb(0, 210, 235));
+
+        // Text
+        using var mainFont = new Font("Segoe UI Semibold", 10.5f, FontStyle.Bold);
+        using var subFont = new Font("Segoe UI", 8.75f, FontStyle.Regular);
+        using var mainBrush = new SolidBrush(Color.FromArgb(225, 235, 245));
+        using var subBrush = new SolidBrush(Color.FromArgb(120, 136, 156));
+
+        var sf = new StringFormat { Alignment = StringAlignment.Center, LineAlignment = StringAlignment.Near };
+        var textRect = new RectangleF(rect.Left + 8, iconY + iconSize + 16, rect.Width - 16, 28);
+        g.DrawString("Dateien hier ablegen", mainFont, mainBrush, textRect, sf);
+        var subRect = new RectangleF(rect.Left + 8, iconY + iconSize + 40, rect.Width - 16, 22);
+        g.DrawString("Bilder, Links oder Ordner", subFont, subBrush, subRect, sf);
+
+        if (_dropZoneDragActive)
+        {
+            using var hintBrush = new SolidBrush(Color.FromArgb(140, 0, 229, 255));
+            var hintRect = new RectangleF(rect.Left + 8, rect.Bottom - 34, rect.Width - 16, 20);
+            g.DrawString("Loslassen zum Sammeln", subFont, hintBrush, hintRect, sf);
+        }
+    }
+
+    private void DragAllButton_Paint(object? sender, PaintEventArgs e)
+    {
+        var g = e.Graphics;
+        g.SmoothingMode = SmoothingMode.AntiAlias;
+        g.TextRenderingHint = System.Drawing.Text.TextRenderingHint.ClearTypeGridFit;
+        var rect = new Rectangle(0, 0, _dragAllButton.Width - 1, _dragAllButton.Height - 1);
+        if (rect.Width <= 0 || rect.Height <= 0) return;
+
+        Color c1 = _dragAllHover ? Color.FromArgb(0, 196, 225) : Color.FromArgb(0, 170, 200);
+        Color c2 = _dragAllHover ? Color.FromArgb(0, 140, 210) : Color.FromArgb(0, 120, 185);
+        using (var path = RoundedRect(rect, 12))
+        using (var brush = new LinearGradientBrush(rect, c1, c2, LinearGradientMode.Horizontal))
+        {
+            g.FillPath(brush, path);
+            using var borderPen = new Pen(Color.FromArgb(90, 255, 255, 255), 1);
+            g.DrawPath(borderPen, path);
+        }
+
+        // Grip/drag icon
+        DrawGripIcon(g, new Rectangle(14, (rect.Height - 18) / 2, 18, 18), Color.FromArgb(235, 255, 255, 255));
+
+        using var font = new Font("Segoe UI Semibold", 11.25f, FontStyle.Bold);
+        using var brushText = new SolidBrush(Color.White);
+        g.DrawString("Alle ziehen", font, brushText, new PointF(40, 12));
+
+        string subtitle = "Ziehen & ablegen";
+        using var subFont = new Font("Segoe UI", 8f, FontStyle.Regular);
+        using var subBrush = new SolidBrush(Color.FromArgb(210, 235, 245));
+        var subSize = g.MeasureString(subtitle, subFont);
+        float subX = rect.Width - subSize.Width - 14;
+        if (subX > 150)
+            g.DrawString(subtitle, subFont, subBrush, new PointF(subX, 16));
+    }
+
+    private void ZipButton_Paint(object? sender, PaintEventArgs e)
+    {
+        DrawSecondaryButton(g: e.Graphics, panel: _zipButton, text: "Als ZIP packen", hover: _zipHover, iconKind: "zip");
+    }
+
+    private void ClearButton_Paint(object? sender, PaintEventArgs e)
+    {
+        DrawSecondaryButton(g: e.Graphics, panel: _clearButton, text: "Leeren", hover: _clearHover, iconKind: "trash");
+    }
+
+    private void DrawSecondaryButton(Graphics g, Panel panel, string text, bool hover, string iconKind)
+    {
+        g.SmoothingMode = SmoothingMode.AntiAlias;
+        g.TextRenderingHint = System.Drawing.Text.TextRenderingHint.ClearTypeGridFit;
+        var rect = new Rectangle(0, 0, panel.Width - 1, panel.Height - 1);
+        using (var path = RoundedRect(rect, 10))
+        using (var bg = new SolidBrush(hover ? Color.FromArgb(48, 58, 74) : Color.FromArgb(34, 42, 56)))
+        using (var border = new Pen(Color.FromArgb(60, 74, 96), 1))
+        {
+            g.FillPath(bg, path);
+            g.DrawPath(border, path);
+        }
+
+        if (iconKind == "zip")
+            DrawZipIcon(g, new Rectangle(10, (panel.Height - 16) / 2, 16, 16), Color.FromArgb(170, 200, 225));
+        else
+            DrawTrashIcon(g, new Rectangle(12, (panel.Height - 16) / 2, 14, 16), Color.FromArgb(170, 200, 225));
+
+        using var font = new Font("Segoe UI", 9f, FontStyle.Regular);
+        using var brush = new SolidBrush(Color.FromArgb(225, 232, 242));
+        var sf = new StringFormat { Alignment = StringAlignment.Near, LineAlignment = StringAlignment.Center };
+        var textRect = new Rectangle(32, 0, panel.Width - 36, panel.Height);
+        g.DrawString(text, font, brush, textRect, sf);
+    }
+
+    private static GraphicsPath RoundedRect(Rectangle bounds, int radius)
+    {
+        int d = radius * 2;
+        var path = new GraphicsPath();
+        if (d > bounds.Width) d = bounds.Width;
+        if (d > bounds.Height) d = bounds.Height;
+        var arc = new Rectangle(bounds.Location, new Size(d, d));
+        path.AddArc(arc, 180, 90);
+        arc.X = bounds.Right - d;
+        path.AddArc(arc, 270, 90);
+        arc.Y = bounds.Bottom - d;
+        path.AddArc(arc, 0, 90);
+        arc.X = bounds.Left;
+        path.AddArc(arc, 90, 90);
+        path.CloseFigure();
+        return path;
+    }
+
+    private static void DrawMiniDockIcon(Graphics g, Rectangle r, Color color)
+    {
+        using var pen = new Pen(color, 1.8f) { StartCap = LineCap.Round, EndCap = LineCap.Round, LineJoin = LineJoin.Round };
+        using var brush = new SolidBrush(color);
+        // tray
+        int yBase = r.Bottom - 4;
+        int left = r.Left + 2;
+        int right = r.Right - 2;
+        g.DrawLine(pen, left, yBase - 5, left, yBase);
+        g.DrawLine(pen, left, yBase, right, yBase);
+        g.DrawLine(pen, right, yBase, right, yBase - 5);
+        // arrow down
+        int cx = r.Left + r.Width / 2;
+        int top = r.Top + 2;
+        g.DrawLine(pen, cx, top, cx, yBase - 4);
+        Point[] head = { new Point(cx - 3, yBase - 8), new Point(cx + 3, yBase - 8), new Point(cx, yBase - 4) };
+        g.FillPolygon(brush, head);
+    }
+
+    private static void DrawUploadIcon(Graphics g, Rectangle r, Color color)
+    {
+        using var pen = new Pen(color, 2.2f) { StartCap = LineCap.Round, EndCap = LineCap.Round, LineJoin = LineJoin.Round };
+        using var brush = new SolidBrush(color);
+
+        int cx = r.Left + r.Width / 2;
+        int top = r.Top + 6;
+        int trayTop = r.Top + r.Height - 14;
+        int bottom = r.Top + r.Height - 6;
+        int left = r.Left + 8;
+        int right = r.Right - 8;
+
+        // arrow up
+        g.DrawLine(pen, cx, trayTop - 2, cx, top + 8);
+        g.DrawLine(pen, cx, top + 6, cx - 7, top + 14);
+        g.DrawLine(pen, cx, top + 6, cx + 7, top + 14);
+
+        // tray
+        g.DrawLine(pen, left, trayTop, left, bottom);
+        g.DrawLine(pen, left, bottom, right, bottom);
+        g.DrawLine(pen, right, bottom, right, trayTop);
+    }
+
+    private static void DrawGripIcon(Graphics g, Rectangle r, Color color)
+    {
+        using var brush = new SolidBrush(color);
+        int dot = 3;
+        int gapX = 6;
+        int gapY = 5;
+        int startX = r.Left + 2;
+        int startY = r.Top + 2;
+        for (int row = 0; row < 3; row++)
+        {
+            for (int col = 0; col < 2; col++)
+            {
+                g.FillEllipse(brush, startX + col * gapX, startY + row * gapY, dot, dot);
+            }
+        }
+        // small arrow hint to the right
+        using var pen = new Pen(color, 1.5f) { StartCap = LineCap.Round, EndCap = LineCap.Round };
+        int ax = r.Right - 1;
+        int ay = r.Top + r.Height / 2;
+        g.DrawLine(pen, ax - 5, ay, ax, ay);
+        g.DrawLine(pen, ax - 2, ay - 2, ax, ay);
+        g.DrawLine(pen, ax - 2, ay + 2, ax, ay);
+    }
+
+    private static void DrawZipIcon(Graphics g, Rectangle r, Color color)
+    {
+        using var pen = new Pen(color, 1.4f) { LineJoin = LineJoin.Round };
+        using var brush = new SolidBrush(color);
+        // file box
+        var box = new Rectangle(r.Left + 1, r.Top, r.Width - 2, r.Height);
+        g.DrawRectangle(pen, box);
+        // zipper
+        int cx = r.Left + r.Width / 2;
+        for (int i = 0; i < 4; i++)
+        {
+            int y = r.Top + 2 + i * 3;
+            var seg = new Rectangle(cx - 1, y, 2, 2);
+            g.FillRectangle(brush, seg);
+        }
+        // label tab
+        g.DrawLine(pen, r.Left + 3, r.Bottom - 4, r.Right - 3, r.Bottom - 4);
+    }
+
+    private static void DrawTrashIcon(Graphics g, Rectangle r, Color color)
+    {
+        using var pen = new Pen(color, 1.4f) { StartCap = LineCap.Round, EndCap = LineCap.Round, LineJoin = LineJoin.Round };
+        // lid
+        g.DrawLine(pen, r.Left + 1, r.Top + 3, r.Right - 1, r.Top + 3);
+        g.DrawLine(pen, r.Left + r.Width / 2 - 2, r.Top + 1, r.Left + r.Width / 2 + 2, r.Top + 1);
+        // can
+        Point[] body = {
+            new Point(r.Left + 2, r.Top + 4),
+            new Point(r.Right - 2, r.Top + 4),
+            new Point(r.Right - 3, r.Bottom - 1),
+            new Point(r.Left + 3, r.Bottom - 1)
+        };
+        g.DrawPolygon(pen, body);
+        // lines
+        int midX = r.Left + r.Width / 2;
+        g.DrawLine(pen, midX, r.Top + 7, midX, r.Bottom - 4);
+    }
+
+    private void WireDragDrop(Control control)
+    {
+        control.AllowDrop = true;
+        control.DragEnter += Shelf_DragEnter;
+        control.DragOver += Shelf_DragOver;
+        control.DragDrop += Shelf_DragDrop;
+        control.DragLeave += Shelf_DragLeave;
+    }
+
+    private void Shelf_DragEnter(object? sender, DragEventArgs e)
+    {
+        if (_dragOutInProgress) { e.Effect = DragDropEffects.None; return; }
+        if (HasAcceptableData(e.Data))
+        {
+            e.Effect = DragDropEffects.Copy;
+            SetDropZoneActive(true);
+        }
+        else
+        {
+            e.Effect = DragDropEffects.None;
+            SetDropZoneActive(false);
+        }
+    }
+
+    private void Shelf_DragOver(object? sender, DragEventArgs e)
+    {
+        if (_dragOutInProgress) { e.Effect = DragDropEffects.None; return; }
+        bool ok = HasAcceptableData(e.Data);
+        e.Effect = ok ? DragDropEffects.Copy : DragDropEffects.None;
+        SetDropZoneActive(ok);
+    }
+
+    private void Shelf_DragLeave(object? sender, EventArgs e)
+    {
+        // Only clear when cursor is really outside the form.
+        var pt = PointToClient(Cursor.Position);
+        if (!ClientRectangle.Contains(pt))
+            SetDropZoneActive(false);
+    }
+
+    private void Shelf_DragDrop(object? sender, DragEventArgs e)
+    {
+        SetDropZoneActive(false);
+        if (_dragOutInProgress || e.Data == null) return;
+
+        try
+        {
+            int added = 0;
+
+            if (e.Data.GetDataPresent(DataFormats.FileDrop))
+            {
+                if (e.Data.GetData(DataFormats.FileDrop) is string[] files && files.Length > 0)
+                {
+                    foreach (var path in files)
+                        if (AddPathItem(path)) added++;
+                }
+            }
+            else if (e.Data.GetDataPresent(DataFormats.Bitmap))
+            {
+                if (e.Data.GetData(DataFormats.Bitmap) is Bitmap bmp)
+                {
+                    if (AddBitmapItem(bmp)) added++;
+                }
+            }
+            else if (TryGetImageFromDataObject(e.Data, out var pngBmp) && pngBmp != null)
+            {
+                using (pngBmp)
+                {
+                    if (AddBitmapItem(pngBmp)) added++;
+                }
+            }
+            else if (e.Data.GetDataPresent(DataFormats.UnicodeText) || e.Data.GetDataPresent(DataFormats.Text))
+            {
+                var text = e.Data.GetData(DataFormats.UnicodeText) as string
+                           ?? e.Data.GetData(DataFormats.Text) as string;
+                if (!string.IsNullOrWhiteSpace(text) && AddTextItem(text)) added++;
+            }
+
+            if (added > 0) RefreshItemsUi();
+        }
+        catch (Exception ex)
+        {
+            Debug.WriteLine("Drop failed: " + ex);
+        }
+    }
+
+    private void SetDropZoneActive(bool active)
+    {
+        if (_dropZoneDragActive == active) return;
+        _dropZoneDragActive = active;
+        if (_dropZone.Visible) _dropZone.Invalidate();
+    }
+
+    private static bool HasAcceptableData(IDataObject? data)
+    {
+        if (data == null) return false;
+        if (data.GetDataPresent(DataFormats.FileDrop)) return true;
+        if (data.GetDataPresent(DataFormats.Bitmap)) return true;
+        if (data.GetDataPresent(DataFormats.UnicodeText)) return true;
+        if (data.GetDataPresent(DataFormats.Text)) return true;
+        if (data.GetDataPresent("PNG") || data.GetDataPresent("image/png")) return true;
+        return false;
+    }
+
+    private bool AddPathItem(string path)
+    {
+        if (string.IsNullOrWhiteSpace(path)) return false;
+        path = Path.GetFullPath(path);
+        if (!File.Exists(path) && !Directory.Exists(path)) return false;
+        if (_items.Any(i => string.Equals(i.FullPath, path, StringComparison.OrdinalIgnoreCase)))
+            return false;
+
+        bool isDir = Directory.Exists(path);
+        long size = 0;
+        if (!isDir) { try { size = new FileInfo(path).Length; } catch { size = 0; } }
+
+        string name = Path.GetFileName(path.TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar));
+        if (string.IsNullOrWhiteSpace(name)) name = path;
+
+        _items.Add(new ShelfItem
+        {
+            FullPath = path,
+            DisplayName = name,
+            SizeBytes = isDir ? -1 : size,
+            IsTemporary = false,
+            IconBitmap = IconHelper.GetIconBitmap(path, large: true)
+        });
+        return true;
+    }
+
+    private bool AddBitmapItem(Bitmap bitmap)
+    {
+        try
+        {
+            string path = TempFileManager.CreateTempPath(".png", "Bild");
+            bitmap.Save(path, ImageFormat.Png);
+            _ownedTempFiles.Add(path);
+            _items.Add(new ShelfItem
+            {
+                FullPath = path,
+                DisplayName = Path.GetFileName(path),
+                SizeBytes = new FileInfo(path).Length,
+                IsTemporary = true,
+                IconBitmap = IconHelper.GetIconBitmap(path, large: true)
+            });
+            return true;
+        }
+        catch (Exception ex) { Debug.WriteLine("Bitmap drop failed: " + ex); return false; }
+    }
+
+    private bool AddTextItem(string text)
+    {
+        try
+        {
+            string trimmed = text.Trim();
+            if (string.IsNullOrWhiteSpace(trimmed)) return false;
+
+            if (IsSingleUrl(trimmed, out var url, out var nameFromUrl))
+            {
+                string path = TempFileManager.CreateTempPath(".url", nameFromUrl);
+                File.WriteAllText(path, "[InternetShortcut]" + Environment.NewLine + "URL=" + url + Environment.NewLine);
+                _ownedTempFiles.Add(path);
+                _items.Add(new ShelfItem
+                {
+                    FullPath = path,
+                    DisplayName = Path.GetFileName(path),
+                    SizeBytes = new FileInfo(path).Length,
+                    IsTemporary = true,
+                    IconBitmap = IconHelper.GetIconBitmap(path, large: true)
+                });
+                return true;
+            }
+            else
+            {
+                string safeName = MakeNameFromText(trimmed);
+                string path = TempFileManager.CreateTempPath(".txt", safeName);
+                File.WriteAllText(path, trimmed + Environment.NewLine);
+                _ownedTempFiles.Add(path);
+                _items.Add(new ShelfItem
+                {
+                    FullPath = path,
+                    DisplayName = Path.GetFileName(path),
+                    SizeBytes = new FileInfo(path).Length,
+                    IsTemporary = true,
+                    IconBitmap = IconHelper.GetIconBitmap(path, large: true)
+                });
+                return true;
+            }
+        }
+        catch (Exception ex) { Debug.WriteLine("Text drop failed: " + ex); return false; }
+    }
+
+    private static bool IsSingleUrl(string text, out string url, out string name)
+    {
+        url = string.Empty;
+        name = "Link";
+        if (text.Contains('\n') || text.Contains('\r')) return false;
+        var candidate = text.Trim();
+        if (candidate.StartsWith("www.", StringComparison.OrdinalIgnoreCase)) candidate = "https://" + candidate;
+        if (!Uri.TryCreate(candidate, UriKind.Absolute, out var uri)) return false;
+        if (uri.Scheme != Uri.UriSchemeHttp && uri.Scheme != Uri.UriSchemeHttps) return false;
+        url = uri.ToString();
+        try { var host = uri.Host.Replace("www.", "", StringComparison.OrdinalIgnoreCase); name = string.IsNullOrWhiteSpace(host) ? "Link" : host; }
+        catch { name = "Link"; }
+        return true;
+    }
+
+    private static string MakeNameFromText(string text)
+    {
+        var firstLine = text.Split(new[] { "\r\n", "\n", "\r" }, StringSplitOptions.None)[0].Trim();
+        if (firstLine.Length > 40) firstLine = firstLine[..40].Trim();
+        return string.IsNullOrWhiteSpace(firstLine) ? "Text" : firstLine;
+    }
+
+    private void RefreshItemsUi()
+    {
+        _itemsHost.SuspendLayout();
+        _itemsHost.Controls.Clear();
+
+        int y = 2;
+        int rowWidth = Math.Max(120, _itemsHost.ClientSize.Width - 4);
+        foreach (var item in _items)
+        {
+            var row = CreateItemRow(item, rowWidth);
+            row.Location = new Point(2, y);
+            row.Width = rowWidth;
+            row.Anchor = AnchorStyles.Top | AnchorStyles.Left | AnchorStyles.Right;
+            _itemsHost.Controls.Add(row);
+            y += row.Height + 8;
+        }
+
+        _itemsHost.ResumeLayout();
+        UpdateEmptyState();
+        _header.Invalidate();
+    }
+
+    private void UpdateEmptyState()
+    {
+        bool hasItems = _items.Count > 0;
+        _dropZone.Visible = !hasItems;
+        _itemsHost.Visible = hasItems;
+        _bottomPanel.Visible = hasItems; // hide bottom actions completely when empty
+        _header.Invalidate();
+    }
+
+    private Panel CreateItemRow(ShelfItem item, int width)
+    {
+        var row = new Panel
+        {
+            Height = 58,
+            Width = width,
+            BackColor = CardBg,
+            Margin = new Padding(0, 0, 0, 8),
+            Cursor = Cursors.SizeAll,
+            Tag = item
+        };
+
+        bool hovered = false;
+        var removeBtn = new Panel
+        {
+            Size = new Size(24, 24),
+            Location = new Point(width - 34, 17),
+            Anchor = AnchorStyles.Top | AnchorStyles.Right,
+            BackColor = Color.Transparent,
+            Cursor = Cursors.Hand,
+            Tag = item
+        };
+
+        void setHover(bool on)
+        {
+            if (hovered == on) return;
+            hovered = on;
+            row.BackColor = on ? CardHover : CardBg;
+            row.Invalidate();
+        }
+
+        row.Paint += (s, e) =>
+        {
+            var g = e.Graphics;
+            g.SmoothingMode = SmoothingMode.AntiAlias;
+            g.TextRenderingHint = System.Drawing.Text.TextRenderingHint.ClearTypeGridFit;
+            var rect = new Rectangle(0, 0, row.Width - 1, row.Height - 1);
+            using var path = RoundedRect(rect, 10);
+            using var bg = new SolidBrush(row.BackColor);
+            using var border = new Pen(CardBorder, 1);
+            g.FillPath(bg, path);
+            g.DrawPath(border, path);
+
+            // Icon
+            if (item.IconBitmap != null)
+            {
+                g.InterpolationMode = InterpolationMode.HighQualityBicubic;
+                g.DrawImage(item.IconBitmap, new Rectangle(10, 13, 32, 32));
+            }
+
+            // Name
+            using var nameFont = new Font("Segoe UI Semibold", 9.5f, FontStyle.Bold);
+            using var nameBrush = new SolidBrush(Text1);
+            var nameRect = new RectangleF(50, 10, row.Width - 86, 20);
+            var sf = new StringFormat { Trimming = StringTrimming.EllipsisCharacter, FormatFlags = StringFormatFlags.NoWrap };
+            g.DrawString(item.DisplayName, nameFont, nameBrush, nameRect, sf);
+
+            // Size/type
+            string meta = item.SizeBytes < 0 ? "Ordner" : item.SizeLabel;
+            using var metaFont = new Font("Segoe UI", 8.25f, FontStyle.Regular);
+            using var metaBrush = new SolidBrush(Text2);
+            g.DrawString(meta, metaFont, metaBrush, new RectangleF(50, 30, row.Width - 86, 18), sf);
+        };
+
+        bool removeHover = false;
+        removeBtn.Paint += (s, e) =>
+        {
+            var g = e.Graphics;
+            g.SmoothingMode = SmoothingMode.AntiAlias;
+            var r = new Rectangle(0, 0, removeBtn.Width - 1, removeBtn.Height - 1);
+            if (removeHover)
+            {
+                using var bg = new SolidBrush(Color.FromArgb(60, 46, 52));
+                using var p = RoundedRect(r, 8);
+                g.FillPath(bg, p);
+            }
+            using var pen = new Pen(removeHover ? Color.FromArgb(255, 130, 140) : Color.FromArgb(130, 140, 155), 1.5f);
+            int cx = removeBtn.Width / 2;
+            int cy = removeBtn.Height / 2;
+            g.DrawLine(pen, cx - 4, cy - 4, cx + 4, cy + 4);
+            g.DrawLine(pen, cx + 4, cy - 4, cx - 4, cy + 4);
+        };
+        removeBtn.MouseEnter += (_, _) => { removeHover = true; removeBtn.Invalidate(); };
+        removeBtn.MouseLeave += (_, _) => { removeHover = false; removeBtn.Invalidate(); };
+        removeBtn.Click += (_, _) => RemoveItem(item);
+
+        // Hover tracking
+        row.MouseEnter += (_, _) => setHover(true);
+        row.MouseLeave += (_, _) => { var pt = row.PointToClient(Cursor.Position); if (!row.ClientRectangle.Contains(pt)) setHover(false); };
+        removeBtn.MouseEnter += (_, _) => setHover(true);
+
+        // Drag-out from row (but not when clicking remove)
+        row.MouseDown += ItemRow_MouseDown;
+        row.MouseMove += ItemRow_MouseMove;
+        row.MouseUp += (_, _) => _dragStartPending = false;
+
+        row.Controls.Add(removeBtn);
+        return row;
+    }
+
+    private void DragAll_MouseDown(object? sender, MouseEventArgs e)
+    {
+        if (e.Button != MouseButtons.Left || _items.Count == 0) return;
+        _dragStartPending = true;
+        _dragStartItem = null;
+        _dragStartScreen = Control.MousePosition;
+    }
+
+    private void DragAll_MouseMove(object? sender, MouseEventArgs e)
+    {
+        if (!_dragStartPending || e.Button != MouseButtons.Left || _items.Count == 0) return;
+        var delta = Control.MousePosition - (Size)_dragStartScreen;
+        if (Math.Abs(delta.X) < SystemInformation.DragSize.Width &&
+            Math.Abs(delta.Y) < SystemInformation.DragSize.Height) return;
+        _dragStartPending = false;
+        BeginDragOut(null);
+    }
+
+    private void ItemRow_MouseDown(object? sender, MouseEventArgs e)
+    {
+        if (e.Button != MouseButtons.Left) return;
+        var item = GetItemFromSender(sender);
+        if (item == null) return;
+        _dragStartPending = true;
+        _dragStartItem = item;
+        _dragStartScreen = Control.MousePosition;
+    }
+
+    private void ItemRow_MouseMove(object? sender, MouseEventArgs e)
+    {
+        if (!_dragStartPending || e.Button != MouseButtons.Left) return;
+        var item = _dragStartItem;
+        if (item == null) return;
+        var delta = Control.MousePosition - (Size)_dragStartScreen;
+        if (Math.Abs(delta.X) < SystemInformation.DragSize.Width &&
+            Math.Abs(delta.Y) < SystemInformation.DragSize.Height) return;
+        _dragStartPending = false;
+        BeginDragOut(item);
+    }
+
+    private static ShelfItem? GetItemFromSender(object? sender)
+    {
+        if (sender is Control c && c.Tag is ShelfItem item) return item;
+        return null;
+    }
+
+    private void BeginDragOut(ShelfItem? singleItem)
+    {
+        if (_dragOutInProgress) return;
+        var paths = singleItem != null
+            ? new[] { singleItem.FullPath }
+            : _items.Select(i => i.FullPath).Where(p => File.Exists(p) || Directory.Exists(p)).Distinct(StringComparer.OrdinalIgnoreCase).ToArray();
+        if (paths.Length == 0) return;
+
+        try
+        {
+            _dragOutInProgress = true;
+            var data = new DataObject();
+            data.SetData(DataFormats.FileDrop, true, paths);
+            var effect = DoDragDrop(data, DragDropEffects.Copy | DragDropEffects.Move);
+            if (effect != DragDropEffects.None && _settings.AutoCloseAfterDragOut)
+            {
+                BeginInvoke(() => CloseShelf(userRequested: false));
+            }
+        }
+        catch (Exception ex) { Debug.WriteLine("DragOut failed: " + ex); }
+        finally { _dragOutInProgress = false; }
+    }
+
+    private void PackAsZip()
+    {
+        if (_items.Count == 0) return;
+        try
+        {
+            string zipName = $"CrispDock_{DateTime.Now:yyyyMMdd_HHmmss}";
+            string zipPath = TempFileManager.CreateTempPath(".zip", zipName);
+            if (File.Exists(zipPath)) File.Delete(zipPath);
+
+            using (var archive = ZipFile.Open(zipPath, ZipArchiveMode.Create))
+            {
+                var usedNames = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+                foreach (var item in _items)
+                {
+                    if (Directory.Exists(item.FullPath))
+                        AddDirectoryToZip(archive, item.FullPath, Path.GetFileName(item.FullPath.TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar)), usedNames);
+                    else if (File.Exists(item.FullPath))
+                    {
+                        string entryName = MakeUniqueEntryName(Path.GetFileName(item.FullPath), usedNames);
+                        archive.CreateEntryFromFile(item.FullPath, entryName, CompressionLevel.Fastest);
+                    }
+                }
+            }
+
+            CleanupOwnedTempFilesExcept(null);
+            foreach (var item in _items) item.Dispose();
+            _items.Clear();
+            _ownedTempFiles.Clear();
+
+            _ownedTempFiles.Add(zipPath);
+            _items.Add(new ShelfItem
+            {
+                FullPath = zipPath,
+                DisplayName = Path.GetFileName(zipPath),
+                SizeBytes = new FileInfo(zipPath).Length,
+                IsTemporary = true,
+                IconBitmap = IconHelper.GetIconBitmap(zipPath, large: true)
+            });
+            RefreshItemsUi();
+        }
+        catch (Exception ex)
+        {
+            Debug.WriteLine("ZIP packing failed: " + ex);
+            MessageBox.Show(this, "Die ZIP-Datei konnte nicht erstellt werden.\n\n" + ex.Message,
+                "CrispDock", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+        }
+    }
+
+    private static void AddDirectoryToZip(ZipArchive archive, string sourceDir, string entryRoot, HashSet<string> usedNames)
+    {
+        var dirInfo = new DirectoryInfo(sourceDir);
+        if (!dirInfo.Exists) return;
+        string root = EnsureUniqueDirectoryRoot(entryRoot, usedNames);
+        var files = dirInfo.GetFiles("*", SearchOption.AllDirectories);
+        if (files.Length == 0) { archive.CreateEntry(root.TrimEnd('/') + "/"); return; }
+        foreach (var file in files)
+        {
+            string relative = Path.GetRelativePath(dirInfo.FullName, file.FullName);
+            string entryName = root + "/" + relative.Replace('\\', '/');
+            try { archive.CreateEntryFromFile(file.FullName, entryName, CompressionLevel.Fastest); }
+            catch { }
+        }
+    }
+
+    private static string EnsureUniqueDirectoryRoot(string name, HashSet<string> usedNames)
+    {
+        if (string.IsNullOrWhiteSpace(name)) name = "Ordner";
+        string baseName = name;
+        string candidate = baseName;
+        int counter = 1;
+        while (!usedNames.Add("dir::" + candidate.ToLowerInvariant())) { candidate = baseName + "_" + counter; counter++; }
+        return candidate;
+    }
+
+    private static string MakeUniqueEntryName(string name, HashSet<string> usedNames)
+    {
+        if (string.IsNullOrWhiteSpace(name)) name = "Datei";
+        string baseName = Path.GetFileNameWithoutExtension(name);
+        string ext = Path.GetExtension(name);
+        string candidate = name;
+        int counter = 1;
+        while (!usedNames.Add("file::" + candidate.ToLowerInvariant())) { candidate = $"{baseName}_{counter}{ext}"; counter++; }
+        return candidate;
+    }
+
+    private void RemoveItem(ShelfItem item)
+    {
+        if (!_items.Remove(item)) return;
+        if (item.IsTemporary && _ownedTempFiles.Contains(item.FullPath))
+        {
+            _ownedTempFiles.Remove(item.FullPath);
+            TempFileManager.CleanupFiles(new[] { item.FullPath });
+        }
+        item.Dispose();
+        RefreshItemsUi();
+    }
+
+    private void ClearItems(bool cleanupTemp)
+    {
+        var toCleanup = cleanupTemp
+            ? _items.Where(i => i.IsTemporary && _ownedTempFiles.Contains(i.FullPath)).Select(i => i.FullPath).ToList()
+            : new List<string>();
+        foreach (var item in _items) item.Dispose();
+        _items.Clear();
+        if (cleanupTemp)
+        {
+            foreach (var p in toCleanup) _ownedTempFiles.Remove(p);
+            TempFileManager.CleanupFiles(toCleanup);
+        }
+        RefreshItemsUi();
+    }
+
+    private void CleanupOwnedTempFilesExcept(string? keepPath)
+    {
+        var toDelete = _ownedTempFiles.Where(p => keepPath == null || !string.Equals(p, keepPath, StringComparison.OrdinalIgnoreCase)).ToList();
+        TempFileManager.CleanupFiles(toDelete);
+        foreach (var p in toDelete) _ownedTempFiles.Remove(p);
+    }
+
+    private void CloseShelf(bool userRequested)
+    {
+        try { _fadeTimer?.Stop(); } catch { }
+        foreach (var item in _items) item.Dispose();
+        var tempFiles = _items.Where(i => i.IsTemporary && _ownedTempFiles.Contains(i.FullPath)).Select(i => i.FullPath).ToList();
+        _items.Clear();
+        _ownedTempFiles.Clear();
+        TempFileManager.CleanupFiles(tempFiles);
+        _dropZoneDragActive = false;
+        if (Visible) Hide();
+        RefreshItemsUi();
+    }
+
+    protected override void OnResize(EventArgs e)
+    {
+        base.OnResize(e);
+
+        const int padding = 16;
+        int innerWidth = ClientSize.Width - (padding * 2);
+        int halfWidth = Math.Max(80, (innerWidth - 8) / 2);
+
+        if (_itemsHost is not null && _itemsHost.Controls.Count > 0)
+        {
+            int rowWidth = Math.Max(120, _itemsHost.ClientSize.Width - 4);
+            foreach (Control c in _itemsHost.Controls) c.Width = rowWidth;
+        }
+        if (_closeBtn is not null)
+            _closeBtn.Left = ClientSize.Width - 38;
+        if (_dragAllButton is not null)
+        {
+            _dragAllButton.Left = padding;
+            _dragAllButton.Width = innerWidth;
+        }
+        if (_zipButton is not null && _clearButton is not null)
+        {
+            _zipButton.Left = padding;
+            _zipButton.Width = halfWidth;
+            _clearButton.Left = padding + halfWidth + 8;
+            _clearButton.Width = innerWidth - halfWidth - 8;
+        }
+    }
+
+    protected override void OnFormClosing(FormClosingEventArgs e)
+    {
+        if (_allowRealClose || e.CloseReason == CloseReason.WindowsShutDown ||
+            e.CloseReason == CloseReason.TaskManagerClosing || e.CloseReason == CloseReason.ApplicationExitCall)
+        {
+            CleanupOwnedTempFilesExcept(null);
+            foreach (var item in _items) item.Dispose();
+            _items.Clear();
+            base.OnFormClosing(e);
+            return;
+        }
+        e.Cancel = true;
+        CloseShelf(userRequested: true);
+    }
+
+    public void ForceClose()
+    {
+        _allowRealClose = true;
+        try { Close(); } catch { }
+    }
+
+    public void AddFilesFromPaths(string[] paths)
+    {
+        int added = 0;
+        foreach (var p in paths) if (AddPathItem(p)) added++;
+        if (added > 0) RefreshItemsUi();
+    }
+
+    private static bool TryGetImageFromDataObject(IDataObject data, out Bitmap? bitmap)
+    {
+        bitmap = null;
+        try
+        {
+            string[] formats = ["PNG", "image/png", "System.Drawing.Bitmap"];
+            foreach (var fmt in formats)
+            {
+                if (!data.GetDataPresent(fmt)) continue;
+                var obj = data.GetData(fmt);
+                if (obj is Bitmap b) { bitmap = (Bitmap)b.Clone(); return true; }
+                if (obj is MemoryStream ms)
+                {
+                    var copy = new MemoryStream(ms.ToArray());
+                    using var img = Image.FromStream(copy);
+                    bitmap = new Bitmap(img);
+                    return true;
+                }
+            }
+        }
+        catch { bitmap?.Dispose(); bitmap = null; }
+        return false;
+    }
+}

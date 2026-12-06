@@ -1,0 +1,155 @@
+<p align="center">
+  <img src="assets/icon/logo.png" width="128" height="128" alt="CrispDock logo">
+</p>
+
+<h1 align="center">CrispDock</h1>
+
+<p align="center">
+  <strong>A lightweight, ultra-fast floating drag-and-drop shelf for Windows 11.</strong>
+</p>
+
+<p align="center">
+  <a href="https://dotnet.microsoft.com/"><img src="https://img.shields.io/badge/.NET-10.0-512BD4?logo=dotnet&logoColor=white" alt=".NET 10"></a>
+  <a href="https://www.microsoft.com/windows"><img src="https://img.shields.io/badge/Windows-10%20%7C%2011-0078D4?logo=windows11&logoColor=white" alt="Windows 10/11"></a>
+  <a href="LICENSE"><img src="https://img.shields.io/badge/License-MIT-2ea44f" alt="MIT License"></a>
+  <img src="https://img.shields.io/badge/RAM-~17%20MB%20idle-0B7285" alt="~17 MB RAM idle">
+  <img src="https://img.shields.io/badge/App-Tray--first-111827" alt="Tray first">
+</p>
+
+<p align="center">
+  CrispDock is a native Windows shelf utility built with C# and WinForms.<br>
+  It stays in the system tray, appears instantly when you need it, and lets you collect files, images, and links in one floating place before dragging them out together.
+</p>
+
+---
+
+## Why CrispDock?
+
+CrispDock is built for the small but constant friction of moving files between folders and apps:
+
+- **Collect first, drop later** - gather files from different locations into one temporary shelf
+- **Always ready** - lives quietly in the tray with near-zero idle overhead
+- **Fast by design** - native WinForms app with a tiny idle footprint (~17 MB private RAM)
+- **Made for real drag-and-drop workflows** - drop into Discord, Outlook, a browser upload, or any folder
+
+## Features
+
+### Shake-to-Open
+- **Low-level mouse hook (`WH_MOUSE_LL`)** detects a quick left-right shake **while the left mouse button is held** (the natural "I'm dragging something" gesture)
+- Opens the shelf instantly near the cursor
+- **Sensitivity slider** in settings (tune how easy it is to trigger)
+- Can be disabled entirely if you prefer hotkey-only mode
+
+### Floating Multi-File Shelf
+- Compact, modern **Windows 11 dark UI** (borderless, topmost, rounded corners, smooth fade-in)
+- **Drag in files and folders** (`FileDrop`)
+- **Drag in images** (bitmap/browser image drops are saved as temporary PNGs)
+- **Drag in text or URLs** (saved as `.url` or `.txt` items)
+- Clean item cards with **real Windows file icons**, filename, size/type, and one-click remove
+
+### Drag Out & One-Click ZIP
+- **"Drag all"** handle to drop every collected item at once into another app or folder
+- Drag out **single items** directly from the shelf
+- **One-click ZIP** packs the current shelf contents into a `.zip` file ready to drag out
+- **Clear** button and auto-close-after-drag-out option
+
+### Tray, Hotkey & Settings
+- **System tray** app with quick menu (*Open shelf*, *Settings*, *Exit*)
+- **Global hotkey** (default: `Ctrl + Shift + D`, configurable)
+- **Auto-close after drag-out** (optional)
+- **Run at startup** (optional, `HKCU\...\Run`)
+- Settings saved locally in `%AppData%\CrispDock\settings.json`
+
+## Workflow
+
+1. Start dragging files (or press the global hotkey).
+2. Shake the mouse left-right while holding the left button - CrispDock appears near your cursor.
+3. Drop files, folders, images, or links into the shelf.
+4. Drag everything out at once with **Drag all**, or create a **ZIP** first.
+5. CrispDock closes and cleans up its temporary files.
+
+## Keyboard & Mouse
+
+| Action | Input |
+|---|---|
+| Open shelf (hotkey) | `Ctrl + Shift + D` (default, configurable) |
+| Open shelf (shake) | Hold left mouse button and shake left-right while dragging |
+| Open shelf (tray) | Tray icon menu -> *Shelf öffnen* / double-click tray icon |
+| Add items | Drop files, folders, images, text, or URLs onto the shelf |
+| Drag out all items | Press and drag the **Alle ziehen** handle |
+| Drag out one item | Press and drag an item card |
+| Remove one item | Click the `✕` on an item card |
+| Pack as ZIP | Click **Als ZIP packen** |
+| Clear shelf | Click **Leeren** |
+| Close shelf | `Esc` or click the top-right `✕` |
+
+## Install
+
+### Option 1 - Download (recommended)
+
+1. Download the latest `CrispDock.exe` from the [Releases](../../releases) page.
+2. Place it somewhere permanent (for example `C:\Tools\CrispDock\CrispDock.exe`).
+3. Launch it - CrispDock will appear in the system tray.
+
+### Option 2 - Build from source
+
+**Requirements**
+- Windows 10/11
+- [.NET 10 SDK](https://dotnet.microsoft.com/download)
+
+```powershell
+git clone https://github.com/silasnetwin/CrispDock.git
+cd CrispDock
+dotnet build -c Release
+```
+
+Run locally:
+
+```powershell
+dotnet run -c Release
+```
+
+Publish a framework-dependent single-file executable:
+
+```powershell
+dotnet publish -c Release -o .\publish /p:SelfContained=false /p:PublishSingleFile=true
+```
+
+The published executable will be at `.\publish\CrispDock.exe`.
+
+## Settings
+
+CrispDock stores settings in:
+
+```text
+%AppData%\CrispDock\settings.json
+```
+
+Available options include:
+- Shake-to-Open on/off
+- Shake sensitivity
+- Global hotkey (modifier + key)
+- Auto-close after drag-out
+- Run at startup
+
+## Project Structure
+
+```text
+CrispDock/
+├─ assets/icon/            # App icon source (SVG/PNG/ICO)
+├─ Core/                   # Mouse hook, hotkey, icons, temp files, shelf item model
+├─ Forms/                  # Shelf UI and settings window
+├─ Settings/               # Settings model and JSON persistence
+├─ tools/                  # Icon generation helper
+├─ CrispDockContext.cs     # Tray app context / wiring
+└─ Program.cs              # App entry point
+```
+
+## Notes
+
+- CrispDock creates temporary files only for dropped images/text/URL items and ZIP packing; it cleans them up when items are removed or the shelf closes.
+- The shake gesture is intentionally gated to **left-button-held** drag movement to avoid accidental triggers during normal mouse use.
+
+## License
+
+[MIT](LICENSE)
