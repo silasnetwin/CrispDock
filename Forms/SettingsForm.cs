@@ -314,6 +314,35 @@ public sealed class SettingsForm : Form
 
     private void SaveBtn_Click(object? sender, EventArgs e)
     {
+        if (_hotkeyEnabled.Checked)
+        {
+            if (_capturedKey == 0)
+            {
+                MessageBox.Show(this,
+                    "Bitte einen gültigen Hotkey festlegen oder den Hotkey deaktivieren.",
+                    "CrispDock",
+                    MessageBoxButtons.OK,
+                    MessageBoxIcon.Warning);
+                _hotkeyBox.Focus();
+                return;
+            }
+
+            if (_capturedModifiers == 0)
+            {
+                var confirm = MessageBox.Show(this,
+                    "Der gewählte Hotkey verwendet keinen Modifier (Strg/Alt/Shift/Win). Das kann normale Tastatureingaben blockieren.\n\nTrotzdem speichern?",
+                    "CrispDock",
+                    MessageBoxButtons.YesNo,
+                    MessageBoxIcon.Warning,
+                    MessageBoxDefaultButton.Button2);
+                if (confirm != DialogResult.Yes)
+                {
+                    _hotkeyBox.Focus();
+                    return;
+                }
+            }
+        }
+
         _settings.ShakeToOpenEnabled = _shakeEnabled.Checked;
         _settings.ShakeSensitivity = _sensitivity.Value;
         _settings.AutoCloseAfterDragOut = _autoClose.Checked;
