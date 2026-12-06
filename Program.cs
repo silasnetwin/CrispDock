@@ -28,6 +28,7 @@ internal static class Program
         using var mutex = new Mutex(initiallyOwned: true, name: "CrispDock_SingleInstance", createdNew: out bool createdNew);
         if (!createdNew)
         {
+            MessageBox.Show("CrispDock läuft bereits im Hintergrund.", "CrispDock", MessageBoxButtons.OK, MessageBoxIcon.Information);
             return;
         }
 

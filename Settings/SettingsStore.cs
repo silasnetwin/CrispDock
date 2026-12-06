@@ -26,6 +26,10 @@ public static class SettingsStore
                 if (settings != null)
                 {
                     settings.ShakeSensitivity = Math.Clamp(settings.ShakeSensitivity, 0, 100);
+                    if (string.IsNullOrWhiteSpace(settings.HotkeyDisplay))
+                        settings.HotkeyDisplay = "Ctrl + Shift + D";
+                    if (settings.HotkeyKey > 0xFF)
+                        settings.HotkeyKey = 0x44; // D
                     return settings;
                 }
             }

@@ -284,7 +284,80 @@ public sealed class ShelfForm : Form
             CloseShelf(userRequested: true);
             return true;
         }
+
+        if (keyData == (Keys.Control | Keys.V))
+        {
+            if (TryPasteFromClipboard())
+                return true;
+        }
+
         return base.ProcessCmdKey(ref msg, keyData);
+    }
+
+    private bool TryPasteFromClipboard()
+    {
+        try
+        {
+            if (Clipboard.ContainsFileDropList())
+            {
+                var files = Clipboard.GetFileDropList();
+                int added = 0;
+                foreach (string? path in files)
+                {
+                    if (!string.IsNullOrWhiteSpace(path) && AddPathItem(path))
+                        added++;
+                }
+                if (added > 0)
+                {
+                    RefreshItemsUi();
+                    return true;
+                }
+            }
+
+            if (Clipboard.ContainsImage())
+            {
+                var image = Clipboard.GetImage();
+                if (image is Bitmap bmp)
+                {
+                    using (bmp)
+                    {
+                        if (AddBitmapItem(bmp))
+                        {
+                            RefreshItemsUi();
+                            return true;
+                        }
+                    }
+                }
+                else if (image != null)
+                {
+                    using (image)
+                    using (var bmp2 = new Bitmap(image))
+                    {
+                        if (AddBitmapItem(bmp2))
+                        {
+                            RefreshItemsUi();
+                            return true;
+                        }
+                    }
+                }
+            }
+
+            if (Clipboard.ContainsText())
+            {
+                string text = Clipboard.GetText();
+                if (!string.IsNullOrWhiteSpace(text) && AddTextItem(text))
+                {
+                    RefreshItemsUi();
+                    return true;
+                }
+            }
+        }
+        catch (Exception ex)
+        {
+            Debug.WriteLine("Clipboard paste failed: " + ex);
+        }
+
+        return false;
     }
 
     private void ShelfForm_KeyDown(object? sender, KeyEventArgs e)
@@ -458,11 +531,11 @@ public sealed class ShelfForm : Form
         using var mainBrush = new SolidBrush(Color.FromArgb(225, 235, 245));
         using var subBrush = new SolidBrush(Color.FromArgb(120, 136, 156));
 
-        var sf = new StringFormat { Alignment = StringAlignment.Center, LineAlignment = StringAlignment.Near };
+        using var sf = new StringFormat { Alignment = StringAlignment.Center, LineAlignment = StringAlignment.Near };
         var textRect = new RectangleF(rect.Left + 8, iconY + iconSize + 16, rect.Width - 16, 28);
         g.DrawString("Dateien hier ablegen", mainFont, mainBrush, textRect, sf);
         var subRect = new RectangleF(rect.Left + 8, iconY + iconSize + 40, rect.Width - 16, 22);
-        g.DrawString("Bilder, Links oder Ordner", subFont, subBrush, subRect, sf);
+        g.DrawString("Bilder, Links oder Ordner · Strg+V zum Einfügen", subFont, subBrush, subRect, sf);
 
         if (_dropZoneDragActive)
         {
@@ -820,6 +893,10 @@ public sealed class ShelfForm : Form
             string trimmed = text.Trim();
             if (string.IsNullOrWhiteSpace(trimmed)) return false;
 
+            // If the text is a local path (or file:// URI), add it as a real file/folder item.
+            if (TryResolveLocalPathFromText(trimmed, out var localPath))
+                return AddPathItem(localPath);
+
             if (IsSingleUrl(trimmed, out var url, out var nameFromUrl))
             {
                 string path = TempFileManager.CreateTempPath(".url", nameFromUrl);
@@ -853,6 +930,41 @@ public sealed class ShelfForm : Form
             }
         }
         catch (Exception ex) { Debug.WriteLine("Text drop failed: " + ex); return false; }
+    }
+
+    private static bool TryResolveLocalPathFromText(string text, out string localPath)
+    {
+        localPath = string.Empty;
+        if (string.IsNullOrWhiteSpace(text)) return false;
+        if (text.Contains('\n') || text.Contains('\r')) return false;
+
+        string candidate = text.Trim().Trim('"');
+
+        if (Uri.TryCreate(candidate, UriKind.Absolute, out var uri) && uri.IsFile)
+        {
+            candidate = uri.LocalPath;
+        }
+
+        // Avoid treating generic URLs as local paths.
+        if (Uri.TryCreate(candidate, UriKind.Absolute, out var uri2) && !uri2.IsFile)
+            return false;
+
+        try
+        {
+            candidate = Path.GetFullPath(candidate);
+        }
+        catch
+        {
+            return false;
+        }
+
+        if (File.Exists(candidate) || Directory.Exists(candidate))
+        {
+            localPath = candidate;
+            return true;
+        }
+
+        return false;
     }
 
     private static bool IsSingleUrl(string text, out string url, out string name)
@@ -1111,7 +1223,7 @@ public sealed class ShelfForm : Form
             using var nameFont = new Font("Segoe UI Semibold", 9.5f, FontStyle.Bold);
             using var nameBrush = new SolidBrush(Text1);
             var nameRect = new RectangleF(50, 10, row.Width - 86, 20);
-            var sf = new StringFormat { Trimming = StringTrimming.EllipsisCharacter, FormatFlags = StringFormatFlags.NoWrap };
+            using var sf = new StringFormat { Trimming = StringTrimming.EllipsisCharacter, FormatFlags = StringFormatFlags.NoWrap };
             g.DrawString(item.DisplayName, nameFont, nameBrush, nameRect, sf);
 
             // Size/type
@@ -1208,10 +1320,20 @@ public sealed class ShelfForm : Form
     private void BeginDragOut(ShelfItem? singleItem)
     {
         if (_dragOutInProgress) return;
+
         var paths = singleItem != null
             ? new[] { singleItem.FullPath }
             : _items.Select(i => i.FullPath).Where(p => File.Exists(p) || Directory.Exists(p)).Distinct(StringComparer.OrdinalIgnoreCase).ToArray();
-        if (paths.Length == 0) return;
+
+        if (paths.Length == 0)
+        {
+            int removed = RemoveMissingItems();
+            string msg = removed > 0
+                ? "Keine gültigen Dateien zum Ziehen gefunden. Fehlende Einträge wurden entfernt."
+                : "Keine gültigen Dateien zum Ziehen gefunden.";
+            MessageBox.Show(this, msg, "CrispDock", MessageBoxButtons.OK, MessageBoxIcon.Information);
+            return;
+        }
 
         try
         {
@@ -1227,29 +1349,50 @@ public sealed class ShelfForm : Form
         catch (Exception ex) { Debug.WriteLine("DragOut failed: " + ex); }
         finally { _dragOutInProgress = false; }
     }
-
     private void PackAsZip()
     {
         if (_items.Count == 0) return;
+        RemoveMissingItems();
+        if (_items.Count == 0)
+        {
+            MessageBox.Show(this, "Keine gültigen Dateien zum Packen gefunden.", "CrispDock",
+                MessageBoxButtons.OK, MessageBoxIcon.Information);
+            return;
+        }
+
+        string? zipPath = null;
         try
         {
             string zipName = $"CrispDock_{DateTime.Now:yyyyMMdd_HHmmss}";
-            string zipPath = TempFileManager.CreateTempPath(".zip", zipName);
+            zipPath = TempFileManager.CreateTempPath(".zip", zipName);
             if (File.Exists(zipPath)) File.Delete(zipPath);
 
+            int addedEntries = 0;
             using (var archive = ZipFile.Open(zipPath, ZipArchiveMode.Create))
             {
                 var usedNames = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
                 foreach (var item in _items)
                 {
                     if (Directory.Exists(item.FullPath))
+                    {
                         AddDirectoryToZip(archive, item.FullPath, Path.GetFileName(item.FullPath.TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar)), usedNames);
+                        addedEntries++;
+                    }
                     else if (File.Exists(item.FullPath))
                     {
                         string entryName = MakeUniqueEntryName(Path.GetFileName(item.FullPath), usedNames);
                         archive.CreateEntryFromFile(item.FullPath, entryName, CompressionLevel.Fastest);
+                        addedEntries++;
                     }
                 }
+            }
+
+            if (addedEntries == 0 || !File.Exists(zipPath))
+            {
+                try { if (zipPath != null && File.Exists(zipPath)) File.Delete(zipPath); } catch { }
+                MessageBox.Show(this, "Es gibt keine gültigen Dateien zum Packen.", "CrispDock",
+                    MessageBoxButtons.OK, MessageBoxIcon.Information);
+                return;
             }
 
             CleanupOwnedTempFilesExcept(null);
@@ -1270,6 +1413,7 @@ public sealed class ShelfForm : Form
         }
         catch (Exception ex)
         {
+            try { if (zipPath != null && File.Exists(zipPath)) File.Delete(zipPath); } catch { }
             Debug.WriteLine("ZIP packing failed: " + ex);
             MessageBox.Show(this, "Die ZIP-Datei konnte nicht erstellt werden.\n\n" + ex.Message,
                 "CrispDock", MessageBoxButtons.OK, MessageBoxIcon.Warning);
@@ -1323,6 +1467,26 @@ public sealed class ShelfForm : Form
         }
         item.Dispose();
         RefreshItemsUi();
+    }
+
+    private int RemoveMissingItems()
+    {
+        var missing = _items.Where(i => !File.Exists(i.FullPath) && !Directory.Exists(i.FullPath)).ToList();
+        if (missing.Count == 0) return 0;
+
+        foreach (var item in missing)
+        {
+            if (!_items.Remove(item)) continue;
+            if (item.IsTemporary && _ownedTempFiles.Contains(item.FullPath))
+            {
+                _ownedTempFiles.Remove(item.FullPath);
+                TempFileManager.CleanupFiles(new[] { item.FullPath });
+            }
+            item.Dispose();
+        }
+
+        RefreshItemsUi();
+        return missing.Count;
     }
 
     private void ClearItems(bool cleanupTemp)
