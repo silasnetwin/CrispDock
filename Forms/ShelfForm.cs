@@ -153,19 +153,15 @@ public sealed class ShelfForm : Form
             Dock = DockStyle.Bottom,
             Height = 118,
             BackColor = Bg,
-            Padding = new Padding(16, 6, 16, 12),
+            Padding = Padding.Empty,
             Visible = false
         };
 
-        const int padding = 16;
-        int innerWidth = ClientSize.Width - (padding * 2);
-        int halfWidth = (innerWidth - 8) / 2;
-
         _dragAllButton = new Panel
         {
-            Location = new Point(padding, 6),
-            Size = new Size(innerWidth, 48),
-            Anchor = AnchorStyles.Top | AnchorStyles.Left | AnchorStyles.Right,
+            Location = new Point(16, 10),
+            Size = new Size(288, 48),
+            Anchor = AnchorStyles.Top | AnchorStyles.Left,
             BackColor = Color.Transparent,
             Cursor = Cursors.SizeAll
         };
@@ -179,8 +175,8 @@ public sealed class ShelfForm : Form
 
         _zipButton = new Panel
         {
-            Location = new Point(padding, 62),
-            Size = new Size(halfWidth, 34),
+            Location = new Point(16, 66),
+            Size = new Size(140, 34),
             Anchor = AnchorStyles.Top | AnchorStyles.Left,
             BackColor = Color.Transparent,
             Cursor = Cursors.Hand
@@ -192,9 +188,9 @@ public sealed class ShelfForm : Form
 
         _clearButton = new Panel
         {
-            Location = new Point(padding + halfWidth + 8, 62),
-            Size = new Size(halfWidth, 34),
-            Anchor = AnchorStyles.Top | AnchorStyles.Right,
+            Location = new Point(164, 66),
+            Size = new Size(140, 34),
+            Anchor = AnchorStyles.Top | AnchorStyles.Left,
             BackColor = Color.Transparent,
             Cursor = Cursors.Hand
         };
@@ -216,6 +212,7 @@ public sealed class ShelfForm : Form
 
         KeyDown += ShelfForm_KeyDown;
         UpdateEmptyState();
+        LayoutBottomControls();
     }
 
     protected override CreateParams CreateParams
@@ -234,6 +231,7 @@ public sealed class ShelfForm : Form
     {
         base.OnHandleCreated(e);
         ApplyDwmRoundCorners();
+        LayoutBottomControls();
     }
 
     private void ApplyDwmRoundCorners()
@@ -1195,13 +1193,29 @@ public sealed class ShelfForm : Form
         RefreshItemsUi();
     }
 
+    private void LayoutBottomControls()
+    {
+        if (_dragAllButton is null || _zipButton is null || _clearButton is null) return;
+
+        int pad = 16;
+        int contentWidth = Math.Max(120, this.ClientRectangle.Width - (pad * 2));
+        int gap = 8;
+        int btnWidth = (contentWidth - gap) / 2;
+        int rightBtnWidth = contentWidth - btnWidth - gap; // ensures full fill with no rounding gap
+
+        _dragAllButton.Location = new Point(pad, 10);
+        _dragAllButton.Size = new Size(contentWidth, 48);
+
+        _zipButton.Location = new Point(pad, 66);
+        _zipButton.Size = new Size(btnWidth, 34);
+
+        _clearButton.Location = new Point(pad + btnWidth + gap, 66);
+        _clearButton.Size = new Size(rightBtnWidth, 34);
+    }
+
     protected override void OnResize(EventArgs e)
     {
         base.OnResize(e);
-
-        const int padding = 16;
-        int innerWidth = ClientSize.Width - (padding * 2);
-        int halfWidth = Math.Max(80, (innerWidth - 8) / 2);
 
         if (_itemsHost is not null && _itemsHost.Controls.Count > 0)
         {
@@ -1209,19 +1223,9 @@ public sealed class ShelfForm : Form
             foreach (Control c in _itemsHost.Controls) c.Width = rowWidth;
         }
         if (_closeBtn is not null)
-            _closeBtn.Left = ClientSize.Width - 38;
-        if (_dragAllButton is not null)
-        {
-            _dragAllButton.Left = padding;
-            _dragAllButton.Width = innerWidth;
-        }
-        if (_zipButton is not null && _clearButton is not null)
-        {
-            _zipButton.Left = padding;
-            _zipButton.Width = halfWidth;
-            _clearButton.Left = padding + halfWidth + 8;
-            _clearButton.Width = innerWidth - halfWidth - 8;
-        }
+            _closeBtn.Left = ClientRectangle.Width - 38;
+
+        LayoutBottomControls();
     }
 
     protected override void OnFormClosing(FormClosingEventArgs e)
