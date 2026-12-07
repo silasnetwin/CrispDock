@@ -931,7 +931,6 @@ internal sealed class HotkeyInputBox : Control
     public HotkeyInputBox()
     {
         SetStyle(ControlStyles.SupportsTransparentBackColor | ControlStyles.OptimizedDoubleBuffer | ControlStyles.AllPaintingInWmPaint | ControlStyles.UserPaint | ControlStyles.ResizeRedraw, true);
-        Size = new Size(240, 36);
         BackColor = Color.Transparent;
         TabStop = true;
 
@@ -949,6 +948,8 @@ internal sealed class HotkeyInputBox : Control
         _inner.MouseDown += (_, _) => { _inner.Focus(); HideCaret(_inner.Handle); };
         _inner.MouseUp += (_, _) => HideCaret(_inner.Handle);
         Controls.Add(_inner);
+
+        Size = new Size(240, 36);
     }
 
     public string TextValue
@@ -974,6 +975,7 @@ internal sealed class HotkeyInputBox : Control
     protected override void OnResize(EventArgs e)
     {
         base.OnResize(e);
+        if (_inner == null) return;
         _inner.Location = new Point(12, (Height - _inner.PreferredHeight) / 2);
         _inner.Width = Math.Max(20, Width - 24);
     }
