@@ -198,6 +198,7 @@ internal sealed class CrispDockContext : ApplicationContext
     private void ApplySettings(AppSettings settings, bool save, bool showFeedback = false)
     {
         _settings = settings;
+        Program.ApplyNativeMenuTheme(_settings.Theme);
 
         // Hook
         _mouseHook.UpdateSensitivity(_settings.ShakeSensitivity);
