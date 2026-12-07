@@ -768,9 +768,8 @@ internal sealed class ModernSlider : Control
 
     public ModernSlider()
     {
-        SetStyle(ControlStyles.SupportsTransparentBackColor | ControlStyles.OptimizedDoubleBuffer | ControlStyles.AllPaintingInWmPaint | ControlStyles.UserPaint | ControlStyles.ResizeRedraw | ControlStyles.Selectable, true);
+        SetStyle(ControlStyles.OptimizedDoubleBuffer | ControlStyles.AllPaintingInWmPaint | ControlStyles.UserPaint | ControlStyles.ResizeRedraw | ControlStyles.Selectable, true);
         Size = new Size(360, 48);
-        BackColor = Color.Transparent;
         Cursor = Cursors.Hand;
         TabStop = true;
     }
@@ -1129,6 +1128,14 @@ internal sealed class RoundedButton : Control
         Cursor = Cursors.Hand;
         BackColor = Color.Transparent;
         TabStop = true;
+    }
+
+    protected override bool ShowFocusCues => false;
+    protected override void OnResize(EventArgs e)
+    {
+        base.OnResize(e);
+        using var path = ToggleSwitch.Round(new Rectangle(0, 0, Width, Height), 8);
+        Region = new Region(path);
     }
 
     public bool IsPrimary { get => _isPrimary; set { _isPrimary = value; Invalidate(); } }

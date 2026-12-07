@@ -9,11 +9,11 @@
     <ApplicationIcon>app.ico</ApplicationIcon>
     <AssemblyName>CrispDock</AssemblyName>
     <RootNamespace>CrispDock</RootNamespace>
-    <Version>1.2.1</Version>
+    <Version>1.2.2</Version>
     <Product>CrispDock</Product>
     <Description>Floating drag-and-drop shelf for Windows 11</Description>
     <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
-    <InvariantGlobalization>false</InvariantGlobalization>
+    <InvariantGlobalization>true</InvariantGlobalization>
     <ApplicationManifest>app.manifest</ApplicationManifest>
     <PublishSingleFile>true</PublishSingleFile>
     <SelfContained>false</SelfContained>
@@ -23,10 +23,12 @@
     <NoWarn>$(NoWarn);WFO1000</NoWarn>
     <ServerGarbageCollection>false</ServerGarbageCollection>
     <ConcurrentGarbageCollection>true</ConcurrentGarbageCollection>
+    <RetainVMGarbageCollection>false</RetainVMGarbageCollection>
   </PropertyGroup>
 
   <ItemGroup>
     <Content Include="app.ico" />
   </ItemGroup>
 </Project>
+
 

@@ -140,7 +140,6 @@ public sealed class ShelfForm : Form
     private const int ScrollThumbWidth = 4;
     private const int ScrollMinThumbHeight = 24;
 
-    private bool _allowRealClose;
 
     public ShelfForm(AppSettings settings)
     {
@@ -2164,17 +2163,9 @@ public sealed class ShelfForm : Form
 
     private void CloseShelf(bool userRequested)
     {
-        try { _fadeTimer?.Stop(); } catch { }
-        foreach (var item in _items) { CleanupExportPath(item); }
-        foreach (var item in _items) item.Dispose();
-        var tempFiles = _items.Where(i => i.IsTemporary && _ownedTempFiles.Contains(i.FullPath)).Select(i => i.FullPath).ToList();
-        _items.Clear();
-        _ownedTempFiles.Clear();
-        TempFileManager.CleanupFiles(tempFiles);
-        _dropZoneDragActive = false;
-        if (Visible) Hide();
-        RefreshItemsUi();
-        MemoryTrim.ScheduleTrim();
+        if (IsDisposed) return;
+        // Real close/dispose for zero-idle memory footprint.
+        try { Close(); } catch { }
     }
 
     private void LayoutBottomControls()
@@ -2215,22 +2206,17 @@ public sealed class ShelfForm : Form
 
     protected override void OnFormClosing(FormClosingEventArgs e)
     {
-        if (_allowRealClose || e.CloseReason == CloseReason.WindowsShutDown ||
-            e.CloseReason == CloseReason.TaskManagerClosing || e.CloseReason == CloseReason.ApplicationExitCall)
-        {
-            CleanupOwnedTempFilesExcept(null);
-            foreach (var item in _items) { CleanupExportPath(item); item.Dispose(); }
-            _items.Clear();
-            base.OnFormClosing(e);
-            return;
-        }
-        e.Cancel = true;
-        CloseShelf(userRequested: true);
+        // Zero-UI-Idle: always close for real so the form can be disposed and memory trimmed.
+        try { _fadeTimer?.Stop(); } catch { }
+        CleanupOwnedTempFilesExcept(null);
+        foreach (var item in _items) { CleanupExportPath(item); item.Dispose(); }
+        _items.Clear();
+        base.OnFormClosing(e);
+        MemoryTrim.ScheduleTrim();
     }
 
     public void ForceClose()
     {
-        _allowRealClose = true;
         try { Close(); } catch { }
     }
 

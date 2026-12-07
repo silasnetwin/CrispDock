@@ -9,7 +9,7 @@ internal sealed class CrispDockContext : ApplicationContext
 {
     private readonly NotifyIcon _trayIcon;
     private readonly Form _menuOwner;
-    private readonly ShelfForm _shelf;
+    private ShelfForm? _shelf;
     private readonly MouseHook _mouseHook;
     private readonly HotkeyManager _hotkeyManager;
     private readonly UpdateManager _updateManager;
@@ -21,10 +21,6 @@ internal sealed class CrispDockContext : ApplicationContext
     public CrispDockContext(AppSettings settings)
     {
         _settings = settings;
-
-        _shelf = new ShelfForm(_settings);
-        // Force handle creation so BeginInvoke works and the form is ready.
-        _ = _shelf.Handle;
 
         _menuOwner = new Form
         {
@@ -123,11 +119,12 @@ internal sealed class CrispDockContext : ApplicationContext
             case CMD_EXIT: ExitApp(); break;
         }
     }
+
     private void OnShakeDetected(Point screenPoint)
     {
         if (_exitRequested) return;
         if (!_settings.ShakeToOpenEnabled) return;
-        _shelf.NotifyShake(screenPoint);
+        _menuOwner.BeginInvoke(() => ShowShelfNear(screenPoint));
     }
 
     private void OnHotkeyPressed()
@@ -137,10 +134,34 @@ internal sealed class CrispDockContext : ApplicationContext
         ShowShelfAtCursor();
     }
 
+    private ShelfForm EnsureShelf()
+    {
+        if (_shelf != null && !_shelf.IsDisposed)
+            return _shelf;
+
+        _shelf = new ShelfForm(_settings);
+        _shelf.FormClosed += (_, _) =>
+        {
+            try { _shelf?.Dispose(); } catch { }
+            _shelf = null;
+            if (!_exitRequested)
+                MemoryTrim.ScheduleTrim();
+        };
+        _ = _shelf.Handle;
+        return _shelf;
+    }
+
     private void ShowShelfAtCursor()
     {
         if (_exitRequested) return;
-        _shelf.ShowNear(Cursor.Position);
+        ShowShelfNear(Cursor.Position);
+    }
+
+    private void ShowShelfNear(Point screenPoint)
+    {
+        if (_exitRequested) return;
+        var shelf = EnsureShelf();
+        shelf.ShowNear(screenPoint);
     }
 
     private void OpenSettings()
@@ -202,14 +223,13 @@ internal sealed class CrispDockContext : ApplicationContext
             }
         }
 
-        _shelf.ApplySettings(_settings);
+        if (_shelf != null && !_shelf.IsDisposed)
+            _shelf.ApplySettings(_settings);
 
         if (save)
         {
             try { SettingsStore.Save(_settings); } catch { /* ignore */ }
         }
-
-        // menu is native Win32 popup (built on demand)
     }
 
     private async Task CheckForUpdatesAsync(bool manual)
@@ -320,6 +340,7 @@ internal sealed class CrispDockContext : ApplicationContext
                 MessageBoxIcon.Error);
         }
     }
+
     private void UninstallApp()
     {
         if (_exitRequested) return;
@@ -406,6 +427,7 @@ internal sealed class CrispDockContext : ApplicationContext
 
         ExitApp();
     }
+
     private void ExitApp()
     {
         if (_exitRequested) return;
