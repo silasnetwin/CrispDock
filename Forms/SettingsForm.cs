@@ -84,7 +84,7 @@ public sealed class SettingsForm : Form
         StartPosition = FormStartPosition.CenterScreen;
         ShowInTaskbar = false;
         AutoScaleMode = AutoScaleMode.Dpi;
-        ClientSize = new Size(520, 560);
+        ClientSize = new Size(560, 540);
         BackColor = Bg;
         ForeColor = Text1;
         Font = new Font("Segoe UI", 9.5f, FontStyle.Regular);
@@ -116,7 +116,7 @@ public sealed class SettingsForm : Form
             Text = "Einstellungen",
             Font = new Font("Segoe UI", 9.5f, FontStyle.Regular),
             AutoSize = true,
-            Location = new Point(108, 20),
+            Location = new Point(0, 20),
             BackColor = Color.Transparent
         };
         subtitle.MouseDown += Header_MouseDown;
@@ -132,6 +132,9 @@ public sealed class SettingsForm : Form
         _header.Controls.Add(title);
         _header.Controls.Add(subtitle);
         _header.Controls.Add(_closeBtn);
+        var titleWidth = TextRenderer.MeasureText(title.Text, title.Font).Width;
+        subtitle.Location = new Point(title.Left + titleWidth + 2, 20);
+        _closeBtn.BringToFront();
 
         int y = 78;
         _shakeEnabled = MakeToggle(new Point(24, y), settings.ShakeToOpenEnabled, "Shake-to-Open aktivieren (Maus schütteln beim Ziehen)");
@@ -199,13 +202,15 @@ public sealed class SettingsForm : Form
         y += 64;
 
         // Footer
-        _versionLabel = MakeLabel($"CrispDock {_versionText}", new Point(24, 514), Text2, 8.75f);
+        int footerY = 484;
+        int footerH = 36;
+        _versionLabel = MakeLabel($"CrispDock {_versionText}", new Point(24, footerY + 9), Text2, 8.75f);
         _versionLabel.Anchor = AnchorStyles.Bottom | AnchorStyles.Left;
 
         _updatesLink = new LinkButtonFlat
         {
             Text = "Nach Updates suchen",
-            Location = new Point(150, 512),
+            Location = new Point(142, footerY + 8),
             AutoSize = true,
             Anchor = AnchorStyles.Bottom | AnchorStyles.Left
         };
@@ -214,7 +219,7 @@ public sealed class SettingsForm : Form
         _uninstallLink = new LinkButtonFlat
         {
             Text = "Deinstallieren",
-            Location = new Point(300, 512),
+            Location = new Point(282, footerY + 8),
             AutoSize = true,
             Anchor = AnchorStyles.Bottom | AnchorStyles.Left
         };
@@ -223,8 +228,8 @@ public sealed class SettingsForm : Form
         _saveBtn = new RoundedButton
         {
             Text = "Speichern",
-            Location = new Point(300, 468),
-            Size = new Size(100, 36),
+            Location = new Point(360, footerY),
+            Size = new Size(96, footerH),
             IsPrimary = true,
             Anchor = AnchorStyles.Bottom | AnchorStyles.Right
         };
@@ -233,8 +238,8 @@ public sealed class SettingsForm : Form
         _cancelBtn = new RoundedButton
         {
             Text = "Abbrechen",
-            Location = new Point(408, 468),
-            Size = new Size(92, 36),
+            Location = new Point(464, footerY),
+            Size = new Size(92, footerH),
             Anchor = AnchorStyles.Bottom | AnchorStyles.Right
         };
         _cancelBtn.Click += (_, _) => Close();
@@ -523,7 +528,13 @@ internal sealed class ToggleSwitch : Control
     }
 
     [System.Diagnostics.CodeAnalysis.AllowNull]
-    public override string Text { get => base.Text; set { base.Text = value ?? string.Empty; Invalidate(); } }
+    public override string Text { get => base.Text; set { base.Text = value ?? string.Empty; Invalidate(); if (AutoSize) Size = PreferredSize; } }
+
+    public override Size GetPreferredSize(Size proposedSize)
+    {
+        var textSize = TextRenderer.MeasureText(string.IsNullOrEmpty(Text) ? " " : Text, Font);
+        return new Size(36 + 10 + textSize.Width + 4, Math.Max(24, textSize.Height + 4));
+    }
 
     public void ApplyTheme(bool isLight, Color accent)
     {
