@@ -6,20 +6,11 @@ namespace CrispDock;
 
 internal static class Program
 {
-    [System.Runtime.InteropServices.DllImport("uxtheme.dll", EntryPoint = "#135", SetLastError = true)]
-    private static extern int SetPreferredAppMode(int preferredAppMode);
-
-    [System.Runtime.InteropServices.DllImport("uxtheme.dll", EntryPoint = "#136", SetLastError = true)]
-    private static extern void FlushMenuThemes();
-
-    internal static void EnableNativeDarkMenus()
+    internal static void ApplyNativeMenuTheme(string? themeSetting)
     {
-        try
-        {
-            SetPreferredAppMode(2); // ForceDark
-            FlushMenuThemes();
-        }
-        catch { }
+        // Applies the effective app theme to native Win32 popup menus and stores it
+        // so the tray menu uses it right before TrackPopupMenuEx (live on theme change).
+        NativeTrayMenu.SetThemeMode(themeSetting);
     }
 
     [STAThread]
@@ -33,10 +24,10 @@ internal static class Program
         }
 
         ApplicationConfiguration.Initialize();
-        EnableNativeDarkMenus();
         TempFileManager.CleanupStaleTempFiles();
 
         var settings = SettingsStore.Load();
+        ApplyNativeMenuTheme(settings.Theme);
         // Apply autostart state from settings (best effort, keeps registry in sync)
         try { SettingsForm.ApplyAutoStart(settings.AutoStartEnabled); } catch { /* ignore */ }
 
@@ -45,4 +36,3 @@ internal static class Program
         Application.Run(context);
     }
 }
-
