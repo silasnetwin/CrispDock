@@ -18,6 +18,7 @@ public sealed class SettingsForm : Form
     private readonly CheckBox _hotkeyEnabled;
     private readonly TextBox _hotkeyBox;
     private readonly Button _clearHotkeyBtn;
+    private readonly ComboBox _themeCombo;
     private readonly Button _saveBtn;
     private readonly Button _cancelBtn;
 
@@ -40,7 +41,7 @@ public sealed class SettingsForm : Form
         StartPosition = FormStartPosition.CenterScreen;
         ShowInTaskbar = false;
         AutoScaleMode = AutoScaleMode.Dpi;
-        ClientSize = new Size(470, 420);
+        ClientSize = new Size(470, 460);
         BackColor = Color.FromArgb(28, 28, 28);
         ForeColor = Color.FromArgb(243, 243, 243);
         Font = new Font("Segoe UI", 9.5f, FontStyle.Regular);
@@ -169,11 +170,33 @@ public sealed class SettingsForm : Form
         _autoStart = MakeCheckBox("Mit Windows starten (Autostart)", new Point(22, 318));
         _autoStart.Checked = settings.AutoStartEnabled;
 
+        var themeLabel = new Label
+        {
+            Text = "Darstellung:",
+            AutoSize = true,
+            Location = new Point(22, 354),
+            ForeColor = Color.FromArgb(210, 210, 210)
+        };
+
+        _themeCombo = new ComboBox
+        {
+            Location = new Point(110, 350),
+            Size = new Size(160, 28),
+            DropDownStyle = ComboBoxStyle.DropDownList,
+            BackColor = Color.FromArgb(40, 40, 40),
+            ForeColor = Color.FromArgb(243, 243, 243),
+            FlatStyle = FlatStyle.Flat
+        };
+        _themeCombo.Items.Add("Dunkel");
+        _themeCombo.Items.Add("Hell");
+        _themeCombo.SelectedIndex = string.Equals(settings.Theme, "Light", StringComparison.OrdinalIgnoreCase) ? 1 : 0;
+        _themeCombo.SelectedIndexChanged += (_, _) => ApplyTheme(_themeCombo.SelectedIndex == 1);
+
         // Buttons
         _saveBtn = new Button
         {
             Text = "Speichern",
-            Location = new Point(250, 366),
+            Location = new Point(250, 402),
             Size = new Size(100, 34),
             FlatStyle = FlatStyle.Flat,
             BackColor = Color.FromArgb(0, 120, 170),
@@ -186,7 +209,7 @@ public sealed class SettingsForm : Form
         _cancelBtn = new Button
         {
             Text = "Abbrechen",
-            Location = new Point(358, 366),
+            Location = new Point(358, 402),
             Size = new Size(90, 34),
             FlatStyle = FlatStyle.Flat,
             BackColor = Color.FromArgb(45, 45, 45),
@@ -209,6 +232,8 @@ public sealed class SettingsForm : Form
         Controls.Add(_clearHotkeyBtn);
         Controls.Add(_autoClose);
         Controls.Add(_autoStart);
+        Controls.Add(themeLabel);
+        Controls.Add(_themeCombo);
         Controls.Add(_saveBtn);
         Controls.Add(_cancelBtn);
 
@@ -217,6 +242,7 @@ public sealed class SettingsForm : Form
 
         UpdateSensitivityEnabled();
         UpdateHotkeyEnabled();
+        ApplyTheme(_themeCombo.SelectedIndex == 1);
     }
 
     private static CheckBox MakeCheckBox(string text, Point location)
@@ -243,6 +269,71 @@ public sealed class SettingsForm : Form
         bool enabled = _hotkeyEnabled.Checked;
         _hotkeyBox.Enabled = enabled;
         _clearHotkeyBtn.Enabled = enabled;
+    }
+
+    private void ApplyTheme(bool light)
+    {
+        // Apple-inspired light/dark palettes
+        var bg = light ? Color.FromArgb(245, 245, 247) : Color.FromArgb(28, 28, 28);
+        var fg = light ? Color.FromArgb(29, 29, 31) : Color.FromArgb(243, 243, 243);
+        var fg2 = light ? Color.FromArgb(110, 110, 115) : Color.FromArgb(150, 150, 150);
+        var fg3 = light ? Color.FromArgb(60, 60, 67) : Color.FromArgb(210, 210, 210);
+        var inputBg = light ? Color.White : Color.FromArgb(40, 40, 40);
+        var inputFg = light ? Color.FromArgb(29, 29, 31) : Color.FromArgb(243, 243, 243);
+        var btnBg = light ? Color.White : Color.FromArgb(45, 45, 45);
+        var btnFg = light ? Color.FromArgb(29, 29, 31) : Color.FromArgb(230, 230, 230);
+        var btnBorder = light ? Color.FromArgb(210, 210, 215) : Color.FromArgb(70, 70, 70);
+        var accent = light ? Color.FromArgb(0, 122, 255) : Color.FromArgb(0, 190, 210);
+
+        BackColor = bg;
+        ForeColor = fg;
+
+        foreach (Control c in Controls)
+        {
+            switch (c)
+            {
+                case Button b when b == _saveBtn:
+                    b.BackColor = light ? Color.FromArgb(0, 122, 255) : Color.FromArgb(0, 120, 170);
+                    b.ForeColor = Color.White;
+                    b.FlatAppearance.BorderSize = 0;
+                    break;
+                case Button b:
+                    b.BackColor = btnBg;
+                    b.ForeColor = btnFg;
+                    b.FlatAppearance.BorderColor = btnBorder;
+                    break;
+                case TextBox tb:
+                    tb.BackColor = inputBg;
+                    tb.ForeColor = inputFg;
+                    break;
+                case ComboBox cb:
+                    cb.BackColor = inputBg;
+                    cb.ForeColor = inputFg;
+                    break;
+                case CheckBox cb:
+                    cb.ForeColor = light ? Color.FromArgb(29, 29, 31) : Color.FromArgb(230, 230, 230);
+                    cb.BackColor = Color.Transparent;
+                    break;
+                case TrackBar tb:
+                    tb.BackColor = bg;
+                    break;
+                case Label lbl:
+                    // Heuristic by font/size/name context
+                    if (lbl.Font.Size >= 15f)
+                        lbl.ForeColor = fg;
+                    else if (lbl.Font.Size <= 8.5f)
+                        lbl.ForeColor = fg2;
+                    else if (lbl.Text == "Empfindlichkeit:" || lbl.Text == "Hotkey:" || lbl.Text == "Darstellung:")
+                        lbl.ForeColor = fg3;
+                    else if (lbl == _sensitivityValue)
+                        lbl.ForeColor = accent;
+                    else
+                        lbl.ForeColor = fg2;
+                    break;
+            }
+        }
+
+        _sensitivityValue.ForeColor = accent;
     }
 
     private void HotkeyBox_KeyDown(object? sender, KeyEventArgs e)
@@ -351,6 +442,7 @@ public sealed class SettingsForm : Form
         _settings.HotkeyModifiers = _capturedModifiers;
         _settings.HotkeyKey = _capturedKey;
         _settings.HotkeyDisplay = string.IsNullOrWhiteSpace(_capturedDisplay) ? _settings.HotkeyDisplay : _capturedDisplay;
+        _settings.Theme = _themeCombo.SelectedIndex == 1 ? "Light" : "Dark";
 
         try
         {

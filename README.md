@@ -58,6 +58,7 @@ CrispDock is built for the small but constant friction of moving files between f
 ### Tray, Hotkey & Settings
 - **System tray** app with quick menu (*Open shelf*, *Settings*, *Exit*)
 - **Global hotkey** (default: `Ctrl + Shift + D`, configurable)
+- **Light/Dark mode** (Apple-inspired light theme, switchable in settings)
 - **Auto-close after drag-out** (optional)
 - **Run at startup** (optional, `HKCU\...\Run`)
 - Settings saved locally in `%AppData%\CrispDock\settings.json`

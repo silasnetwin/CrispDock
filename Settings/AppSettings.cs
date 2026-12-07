@@ -25,4 +25,7 @@ public sealed class AppSettings
     public string HotkeyDisplay { get; set; } = "Ctrl + Shift + D";
 
     public bool AutoStartEnabled { get; set; } = false;
+
+    /// <summary>"Dark" or "Light"</summary>
+    public string Theme { get; set; } = "Dark";
 }

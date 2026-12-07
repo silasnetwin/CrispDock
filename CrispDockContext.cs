@@ -168,6 +168,8 @@ internal sealed class CrispDockContext : ApplicationContext
             }
         }
 
+        _shelf.ApplySettings(_settings);
+
         if (save)
         {
             try { SettingsStore.Save(_settings); } catch { /* ignore */ }

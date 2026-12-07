@@ -28,19 +28,53 @@ public sealed class ShelfForm : Form
     private const int HTCAPTION = 0x2;
 
     private readonly List<ShelfItem> _items = new();
-    private readonly AppSettings _settings;
+    private AppSettings _settings;
     private readonly HashSet<string> _ownedTempFiles = new(StringComparer.OrdinalIgnoreCase);
 
-    // Theme
-    private static readonly Color Bg = Color.FromArgb(20, 24, 32);          // #141820
-    private static readonly Color Border = Color.FromArgb(42, 52, 71);      // #2A3447
-    private static readonly Color CardBg = Color.FromArgb(30, 37, 50);      // #1E2532
-    private static readonly Color CardBorder = Color.FromArgb(46, 56, 77);  // #2E384D
-    private static readonly Color CardHover = Color.FromArgb(38, 48, 66);   // #263042
-    private static readonly Color Text1 = Color.FromArgb(242, 246, 252);
-    private static readonly Color Text2 = Color.FromArgb(148, 160, 180);
-    private static readonly Color Cyan = Color.FromArgb(0, 229, 255);       // #00E5FF
-    private static readonly Color CyanSoft = Color.FromArgb(40, 0, 229, 255);
+    // Theme (Apple-inspired light / existing dark)
+    private enum UiThemeMode { Dark, Light }
+    private static UiThemeMode _uiTheme = UiThemeMode.Dark;
+    private static bool IsLight => _uiTheme == UiThemeMode.Light;
+
+    private static Color Bg => IsLight ? Color.FromArgb(245, 245, 247) : Color.FromArgb(20, 24, 32);
+    private static Color Border => IsLight ? Color.FromArgb(210, 210, 215) : Color.FromArgb(42, 52, 71);
+    private static Color CardBg => IsLight ? Color.White : Color.FromArgb(30, 37, 50);
+    private static Color CardBorder => IsLight ? Color.FromArgb(215, 215, 220) : Color.FromArgb(46, 56, 77);
+    private static Color CardHover => IsLight ? Color.FromArgb(242, 242, 245) : Color.FromArgb(38, 48, 66);
+    private static Color Text1 => IsLight ? Color.FromArgb(29, 29, 31) : Color.FromArgb(242, 246, 252);
+    private static Color Text2 => IsLight ? Color.FromArgb(110, 110, 115) : Color.FromArgb(148, 160, 180);
+    private static Color Cyan => IsLight ? Color.FromArgb(0, 122, 255) : Color.FromArgb(0, 229, 255);
+    private static Color CyanSoft => IsLight ? Color.FromArgb(28, 0, 122, 255) : Color.FromArgb(40, 0, 229, 255);
+
+    // Derived / extra theme colors
+    private static Color HeaderSep => IsLight ? Color.FromArgb(220, 220, 225) : Color.FromArgb(36, 46, 62);
+    private static Color PillBg => IsLight ? Color.FromArgb(232, 232, 237) : Color.FromArgb(34, 44, 60);
+    private static Color PillBorder => IsLight ? Color.FromArgb(210, 210, 215) : Color.FromArgb(55, 72, 95);
+    private static Color PillText => IsLight ? Color.FromArgb(90, 90, 95) : Color.FromArgb(170, 190, 210);
+    private static Color CloseHoverBg => IsLight ? Color.FromArgb(255, 232, 232) : Color.FromArgb(52, 40, 46);
+    private static Color CloseHoverFg => IsLight ? Color.FromArgb(255, 69, 58) : Color.FromArgb(255, 120, 130);
+    private static Color CloseFg => IsLight ? Color.FromArgb(130, 130, 135) : Color.FromArgb(150, 160, 175);
+    private static Color DropActiveFill => IsLight ? Color.FromArgb(235, 245, 255) : Color.FromArgb(15, 41, 58);
+    private static Color DropInactiveBorder => IsLight ? Color.FromArgb(200, 200, 205) : Color.FromArgb(51, 65, 85);
+    private static Color DropMainText => IsLight ? Color.FromArgb(29, 29, 31) : Color.FromArgb(225, 235, 245);
+    private static Color DropSubText => IsLight ? Color.FromArgb(110, 110, 115) : Color.FromArgb(120, 136, 156);
+    private static Color SecondaryBtnBg => IsLight ? Color.White : Color.FromArgb(34, 42, 56);
+    private static Color SecondaryBtnHoverBg => IsLight ? Color.FromArgb(242, 242, 245) : Color.FromArgb(48, 58, 74);
+    private static Color SecondaryBtnBorder => IsLight ? Color.FromArgb(210, 210, 215) : Color.FromArgb(60, 74, 96);
+    private static Color SecondaryBtnText => IsLight ? Color.FromArgb(29, 29, 31) : Color.FromArgb(225, 232, 242);
+    private static Color SecondaryBtnIcon => IsLight ? Color.FromArgb(90, 90, 95) : Color.FromArgb(170, 200, 225);
+    private static Color ScrollIdle => IsLight ? Color.FromArgb(190, 190, 195) : Color.FromArgb(51, 65, 85);
+    private static Color ScrollActive => Cyan;
+    private static Color ActionGrad1 => IsLight ? Color.FromArgb(0, 122, 255) : Color.FromArgb(0, 170, 200);
+    private static Color ActionGrad2 => IsLight ? Color.FromArgb(0, 100, 220) : Color.FromArgb(0, 120, 185);
+    private static Color ActionGradHover1 => IsLight ? Color.FromArgb(10, 132, 255) : Color.FromArgb(0, 196, 225);
+    private static Color ActionGradHover2 => IsLight ? Color.FromArgb(0, 110, 235) : Color.FromArgb(0, 140, 210);
+    private static Color ActionBorder => IsLight ? Color.FromArgb(60, 255, 255, 255) : Color.FromArgb(90, 255, 255, 255);
+    private static Color ActionText => Color.White;
+    private static Color ActionSubText => IsLight ? Color.FromArgb(230, 242, 255) : Color.FromArgb(210, 235, 245);
+    private static Color RemoveHoverBg => IsLight ? Color.FromArgb(255, 236, 236) : Color.FromArgb(60, 46, 52);
+    private static Color RemoveHoverFg => IsLight ? Color.FromArgb(255, 69, 58) : Color.FromArgb(255, 130, 140);
+    private static Color RemoveFg => IsLight ? Color.FromArgb(140, 140, 145) : Color.FromArgb(130, 140, 155);
 
     // Header
     private readonly Panel _header;
@@ -91,6 +125,7 @@ public sealed class ShelfForm : Form
     public ShelfForm(AppSettings settings)
     {
         _settings = settings;
+        _uiTheme = string.Equals(settings.Theme, "Light", StringComparison.OrdinalIgnoreCase) ? UiThemeMode.Light : UiThemeMode.Dark;
 
         AutoScaleMode = AutoScaleMode.Dpi;
         FormBorderStyle = FormBorderStyle.None;
@@ -268,7 +303,7 @@ public sealed class ShelfForm : Form
             if (!OperatingSystem.IsWindowsVersionAtLeast(10, 0, 22000)) return;
             int pref = DWMWCP_ROUND;
             DwmSetWindowAttribute(Handle, DWMWA_WINDOW_CORNER_PREFERENCE, ref pref, sizeof(int));
-            int borderColor = 0x0047342A; // COLORREF 0x00BBGGRR for #2A3447
+            int borderColor = IsLight ? 0x00D7D2D2 : 0x0047342A; // COLORREF 0x00BBGGRR
             DwmSetWindowAttribute(Handle, DWMWA_BORDER_COLOR, ref borderColor, sizeof(int));
         }
         catch { }
@@ -392,7 +427,21 @@ public sealed class ShelfForm : Form
         }
     }
 
-    public void ShowNear(Point screenPoint)
+
+    public void ApplySettings(AppSettings settings)
+    {
+        _settings = settings;
+        _uiTheme = string.Equals(settings.Theme, "Light", StringComparison.OrdinalIgnoreCase) ? UiThemeMode.Light : UiThemeMode.Dark;
+        BackColor = Bg;
+        _header.BackColor = Bg;
+        _contentHost.BackColor = Bg;
+        _dropZone.BackColor = Bg;
+        _itemsHost.BackColor = Bg;
+        _bottomPanel.BackColor = Bg;
+        if (IsHandleCreated) ApplyDwmRoundCorners();
+        RefreshItemsUi();
+        Invalidate(true);
+    }    public void ShowNear(Point screenPoint)
     {
         var screen = Screen.FromPoint(screenPoint);
         var wa = screen.WorkingArea;
@@ -482,20 +531,20 @@ public sealed class ShelfForm : Form
         int pillY = 14;
         var pillRect = new Rectangle(pillX, pillY, pillW, pillH);
         using (var pillPath = RoundedRect(pillRect, 10))
-        using (var pillBg = new SolidBrush(Color.FromArgb(34, 44, 60)))
-        using (var pillPen = new Pen(Color.FromArgb(55, 72, 95), 1))
+        using (var pillBg = new SolidBrush(PillBg))
+        using (var pillPen = new Pen(PillBorder, 1))
         {
             g.FillPath(pillBg, pillPath);
             g.DrawPath(pillPen, pillPath);
         }
-        using (var badgeBrush = new SolidBrush(Color.FromArgb(170, 190, 210)))
+        using (var badgeBrush = new SolidBrush(PillText))
         {
             var sf = new StringFormat { Alignment = StringAlignment.Center, LineAlignment = StringAlignment.Center };
             g.DrawString(countText, badgeFont, badgeBrush, pillRect, sf);
         }
 
         // subtle separator line
-        using var sepPen = new Pen(Color.FromArgb(36, 46, 62), 1);
+        using var sepPen = new Pen(HeaderSep, 1);
         g.DrawLine(sepPen, 12, _header.Height - 1, _header.Width - 12, _header.Height - 1);
     }
 
@@ -506,12 +555,12 @@ public sealed class ShelfForm : Form
         var rect = new Rectangle(0, 0, _closeBtn.Width - 1, _closeBtn.Height - 1);
         if (_closeHover)
         {
-            using var bg = new SolidBrush(Color.FromArgb(52, 40, 46));
+            using var bg = new SolidBrush(CloseHoverBg);
             using var path = RoundedRect(rect, 14);
             g.FillPath(bg, path);
         }
 
-        using var pen = new Pen(_closeHover ? Color.FromArgb(255, 120, 130) : Color.FromArgb(150, 160, 175), 1.6f);
+        using var pen = new Pen(_closeHover ? CloseHoverFg : CloseFg, 1.6f);
         int cx = _closeBtn.Width / 2;
         int cy = _closeBtn.Height / 2;
         int s = 4;
@@ -532,11 +581,11 @@ public sealed class ShelfForm : Form
         {
             if (_dropZoneDragActive)
             {
-                using var fill = new SolidBrush(Color.FromArgb(15, 41, 58)); // #0F293A
+                using var fill = new SolidBrush(DropActiveFill);
                 g.FillPath(fill, path);
             }
 
-            using var pen = new Pen(_dropZoneDragActive ? Cyan : Color.FromArgb(51, 65, 85), 1.6f);
+            using var pen = new Pen(_dropZoneDragActive ? Cyan : DropInactiveBorder, 1.6f);
             pen.DashStyle = DashStyle.Dash;
             pen.DashPattern = new float[] { 6f, 5f };
             g.DrawPath(pen, path);
@@ -546,23 +595,23 @@ public sealed class ShelfForm : Form
         int iconSize = 52;
         int iconX = rect.Left + (rect.Width - iconSize) / 2;
         int iconY = rect.Top + 56;
-        DrawUploadIcon(g, new Rectangle(iconX, iconY, iconSize, iconSize), _dropZoneDragActive ? Cyan : Color.FromArgb(0, 210, 235));
+        DrawUploadIcon(g, new Rectangle(iconX, iconY, iconSize, iconSize), _dropZoneDragActive ? Cyan : (IsLight ? Color.FromArgb(0, 122, 255) : Color.FromArgb(0, 210, 235)));
 
         // Text
         using var mainFont = new Font("Segoe UI Semibold", 10.5f, FontStyle.Bold);
         using var subFont = new Font("Segoe UI", 8.75f, FontStyle.Regular);
-        using var mainBrush = new SolidBrush(Color.FromArgb(225, 235, 245));
-        using var subBrush = new SolidBrush(Color.FromArgb(120, 136, 156));
+        using var mainBrush = new SolidBrush(DropMainText);
+        using var subBrush = new SolidBrush(DropSubText);
 
         using var sf = new StringFormat { Alignment = StringAlignment.Center, LineAlignment = StringAlignment.Near };
         var textRect = new RectangleF(rect.Left + 8, iconY + iconSize + 16, rect.Width - 16, 28);
         g.DrawString("Dateien hier ablegen", mainFont, mainBrush, textRect, sf);
         var subRect = new RectangleF(rect.Left + 8, iconY + iconSize + 40, rect.Width - 16, 22);
-        g.DrawString("Bilder, Links oder Ordner · Strg+V zum Einfügen", subFont, subBrush, subRect, sf);
+        g.DrawString("Bilder, Links oder Ordner – Strg+V zum Einfügen", subFont, subBrush, subRect, sf);
 
         if (_dropZoneDragActive)
         {
-            using var hintBrush = new SolidBrush(Color.FromArgb(140, 0, 229, 255));
+            using var hintBrush = new SolidBrush(IsLight ? Color.FromArgb(160, 0, 122, 255) : Color.FromArgb(140, 0, 229, 255));
             var hintRect = new RectangleF(rect.Left + 8, rect.Bottom - 34, rect.Width - 16, 20);
             g.DrawString("Loslassen zum Sammeln", subFont, hintBrush, hintRect, sf);
         }
@@ -576,13 +625,13 @@ public sealed class ShelfForm : Form
         var rect = new Rectangle(0, 0, _dragAllButton.Width - 1, _dragAllButton.Height - 1);
         if (rect.Width <= 0 || rect.Height <= 0) return;
 
-        Color c1 = _dragAllHover ? Color.FromArgb(0, 196, 225) : Color.FromArgb(0, 170, 200);
-        Color c2 = _dragAllHover ? Color.FromArgb(0, 140, 210) : Color.FromArgb(0, 120, 185);
+        Color c1 = _dragAllHover ? ActionGradHover1 : ActionGrad1;
+        Color c2 = _dragAllHover ? ActionGradHover2 : ActionGrad2;
         using (var path = RoundedRect(rect, 12))
         using (var brush = new LinearGradientBrush(rect, c1, c2, LinearGradientMode.Horizontal))
         {
             g.FillPath(brush, path);
-            using var borderPen = new Pen(Color.FromArgb(90, 255, 255, 255), 1);
+            using var borderPen = new Pen(ActionBorder, 1);
             g.DrawPath(borderPen, path);
         }
 
@@ -590,12 +639,12 @@ public sealed class ShelfForm : Form
         DrawGripIcon(g, new Rectangle(14, (rect.Height - 18) / 2, 18, 18), Color.FromArgb(235, 255, 255, 255));
 
         using var font = new Font("Segoe UI Semibold", 11.25f, FontStyle.Bold);
-        using var brushText = new SolidBrush(Color.White);
+        using var brushText = new SolidBrush(ActionText);
         g.DrawString("Alle ziehen", font, brushText, new PointF(40, 12));
 
         string subtitle = "Ziehen & ablegen";
         using var subFont = new Font("Segoe UI", 8f, FontStyle.Regular);
-        using var subBrush = new SolidBrush(Color.FromArgb(210, 235, 245));
+        using var subBrush = new SolidBrush(ActionSubText);
         var subSize = g.MeasureString(subtitle, subFont);
         float subX = rect.Width - subSize.Width - 14;
         if (subX > 150)
@@ -618,20 +667,20 @@ public sealed class ShelfForm : Form
         g.TextRenderingHint = System.Drawing.Text.TextRenderingHint.ClearTypeGridFit;
         var rect = new Rectangle(0, 0, panel.Width - 1, panel.Height - 1);
         using (var path = RoundedRect(rect, 10))
-        using (var bg = new SolidBrush(hover ? Color.FromArgb(48, 58, 74) : Color.FromArgb(34, 42, 56)))
-        using (var border = new Pen(Color.FromArgb(60, 74, 96), 1))
+        using (var bg = new SolidBrush(hover ? SecondaryBtnHoverBg : SecondaryBtnBg))
+        using (var border = new Pen(SecondaryBtnBorder, 1))
         {
             g.FillPath(bg, path);
             g.DrawPath(border, path);
         }
 
         if (iconKind == "zip")
-            DrawZipIcon(g, new Rectangle(10, (panel.Height - 16) / 2, 16, 16), Color.FromArgb(170, 200, 225));
+            DrawZipIcon(g, new Rectangle(10, (panel.Height - 16) / 2, 16, 16), SecondaryBtnIcon);
         else
-            DrawTrashIcon(g, new Rectangle(12, (panel.Height - 16) / 2, 14, 16), Color.FromArgb(170, 200, 225));
+            DrawTrashIcon(g, new Rectangle(12, (panel.Height - 16) / 2, 14, 16), SecondaryBtnIcon);
 
         using var font = new Font("Segoe UI", 9f, FontStyle.Regular);
-        using var brush = new SolidBrush(Color.FromArgb(225, 232, 242));
+        using var brush = new SolidBrush(SecondaryBtnText);
         var sf = new StringFormat { Alignment = StringAlignment.Near, LineAlignment = StringAlignment.Center };
         var textRect = new Rectangle(32, 0, panel.Width - 36, panel.Height);
         g.DrawString(text, font, brush, textRect, sf);
@@ -1102,8 +1151,8 @@ public sealed class ShelfForm : Form
         var g = e.Graphics;
         g.SmoothingMode = SmoothingMode.AntiAlias;
         Color color = _scrollThumbDragging || _scrollThumbHover
-            ? Color.FromArgb(0, 229, 255)   // #00E5FF
-            : Color.FromArgb(51, 65, 85);    // #334155
+            ? ScrollActive
+            : ScrollIdle;    // #334155
         using var brush = new SolidBrush(color);
         using var path = RoundedRect(thumb, 2);
         g.FillPath(brush, path);
@@ -1264,11 +1313,11 @@ public sealed class ShelfForm : Form
             var r = new Rectangle(0, 0, removeBtn.Width - 1, removeBtn.Height - 1);
             if (removeHover)
             {
-                using var bg = new SolidBrush(Color.FromArgb(60, 46, 52));
+                using var bg = new SolidBrush(RemoveHoverBg);
                 using var p = RoundedRect(r, 8);
                 g.FillPath(bg, p);
             }
-            using var pen = new Pen(removeHover ? Color.FromArgb(255, 130, 140) : Color.FromArgb(130, 140, 155), 1.5f);
+            using var pen = new Pen(removeHover ? RemoveHoverFg : RemoveFg, 1.5f);
             int cx = removeBtn.Width / 2;
             int cy = removeBtn.Height / 2;
             g.DrawLine(pen, cx - 4, cy - 4, cx + 4, cy + 4);
