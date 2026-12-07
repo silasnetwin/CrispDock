@@ -931,6 +931,7 @@ public sealed class ShelfForm : Form
         {
             FullPath = path,
             DisplayName = name,
+            OriginalName = name,
             SizeBytes = isDir ? -1 : size,
             IsTemporary = false,
             IconBitmap = IconHelper.GetIconBitmap(path, large: true)
@@ -945,10 +946,12 @@ public sealed class ShelfForm : Form
             string path = TempFileManager.CreateTempPath(".png", "Bild");
             bitmap.Save(path, ImageFormat.Png);
             _ownedTempFiles.Add(path);
+            var dn = Path.GetFileName(path);
             _items.Add(new ShelfItem
             {
                 FullPath = path,
-                DisplayName = Path.GetFileName(path),
+                DisplayName = dn,
+                OriginalName = dn,
                 SizeBytes = new FileInfo(path).Length,
                 IsTemporary = true,
                 IconBitmap = IconHelper.GetIconBitmap(path, large: true)
@@ -974,10 +977,12 @@ public sealed class ShelfForm : Form
                 string path = TempFileManager.CreateTempPath(".url", nameFromUrl);
                 File.WriteAllText(path, "[InternetShortcut]" + Environment.NewLine + "URL=" + url + Environment.NewLine);
                 _ownedTempFiles.Add(path);
+                var dn2 = Path.GetFileName(path);
                 _items.Add(new ShelfItem
                 {
                     FullPath = path,
-                    DisplayName = Path.GetFileName(path),
+                    DisplayName = dn2,
+                    OriginalName = dn2,
                     SizeBytes = new FileInfo(path).Length,
                     IsTemporary = true,
                     IconBitmap = IconHelper.GetIconBitmap(path, large: true)
@@ -990,10 +995,12 @@ public sealed class ShelfForm : Form
                 string path = TempFileManager.CreateTempPath(".txt", safeName);
                 File.WriteAllText(path, trimmed + Environment.NewLine);
                 _ownedTempFiles.Add(path);
+                var dn2 = Path.GetFileName(path);
                 _items.Add(new ShelfItem
                 {
                     FullPath = path,
-                    DisplayName = Path.GetFileName(path),
+                    DisplayName = dn2,
+                    OriginalName = dn2,
                     SizeBytes = new FileInfo(path).Length,
                     IsTemporary = true,
                     IconBitmap = IconHelper.GetIconBitmap(path, large: true)
@@ -1335,7 +1342,16 @@ public sealed class ShelfForm : Form
         // Drag-out from row (but not when clicking remove)
         row.MouseDown += ItemRow_MouseDown;
         row.MouseMove += ItemRow_MouseMove;
-        row.MouseUp += (_, _) => _dragStartPending = false;
+        row.MouseUp += (s, e) =>
+        {
+            if (e.Button == MouseButtons.Right)
+            {
+                _dragStartPending = false;
+                ShowItemContextMenu(item, row.PointToScreen(e.Location));
+                return;
+            }
+            _dragStartPending = false;
+        };
         row.DoubleClick += (_, _) => { _dragStartPending = false; ShowItemPreview(item); };
         row.MouseWheel += ItemsHost_MouseWheel;
         removeBtn.MouseWheel += ItemsHost_MouseWheel;
@@ -1395,8 +1411,8 @@ public sealed class ShelfForm : Form
         if (_dragOutInProgress) return;
 
         var paths = singleItem != null
-            ? new[] { singleItem.FullPath }
-            : _items.Select(i => i.FullPath).Where(p => File.Exists(p) || Directory.Exists(p)).Distinct(StringComparer.OrdinalIgnoreCase).ToArray();
+            ? new[] { singleItem.EffectivePath }
+            : _items.Select(i => i.EffectivePath).Where(p => File.Exists(p) || Directory.Exists(p)).Distinct(StringComparer.OrdinalIgnoreCase).ToArray();
 
         if (paths.Length == 0)
         {
@@ -1422,6 +1438,178 @@ public sealed class ShelfForm : Form
         catch (Exception ex) { Debug.WriteLine("DragOut failed: " + ex); }
         finally { _dragOutInProgress = false; }
     }
+
+    private static string MakeSafeFileName(string name, string fallback = "Datei")
+    {
+        if (string.IsNullOrWhiteSpace(name)) name = fallback;
+        foreach (var c in Path.GetInvalidFileNameChars())
+            name = name.Replace(c, '_');
+        name = name.Trim().TrimEnd('.');
+        if (string.IsNullOrWhiteSpace(name)) name = fallback;
+        if (name.Length > 120) name = name[..120];
+        return name;
+    }
+
+    private static string MakeHashedName(string originalName)
+    {
+        string ext = Path.GetExtension(originalName);
+        // Stable-looking short token (not reversible), keeps extension
+        var bytes = System.Security.Cryptography.RandomNumberGenerator.GetBytes(6);
+        string token = Convert.ToHexString(bytes).ToLowerInvariant();
+        return $"file_{token}{ext}";
+    }
+
+    private void CleanupExportPath(ShelfItem item)
+    {
+        try
+        {
+            if (!string.IsNullOrWhiteSpace(item.ExportPath))
+            {
+                var p = item.ExportPath!;
+                if (File.Exists(p))
+                {
+                    // only delete if it's in temp and owned by us
+                    var temp = Path.GetTempPath();
+                    if (p.StartsWith(temp, StringComparison.OrdinalIgnoreCase))
+                        File.Delete(p);
+                }
+                item.ExportPath = null;
+            }
+        }
+        catch { item.ExportPath = null; }
+    }
+
+    private bool TryApplyExportName(ShelfItem item, string desiredName)
+    {
+        CleanupExportPath(item);
+        desiredName = MakeSafeFileName(desiredName, string.IsNullOrWhiteSpace(item.OriginalName) ? "Datei" : item.OriginalName);
+        item.DisplayName = desiredName;
+
+        // Folders: display-only rename (no safe copy/drag-out rename)
+        if (Directory.Exists(item.FullPath) && !File.Exists(item.FullPath))
+        {
+            RefreshItemsUi();
+            return true;
+        }
+
+        if (!File.Exists(item.FullPath))
+        {
+            RefreshItemsUi();
+            return false;
+        }
+
+        // If name is same as original, no export copy needed
+        if (string.Equals(desiredName, Path.GetFileName(item.FullPath), StringComparison.Ordinal))
+        {
+            RefreshItemsUi();
+            return true;
+        }
+
+        try
+        {
+            var tempDir = Path.Combine(Path.GetTempPath(), "CrispDock", "renamed");
+            Directory.CreateDirectory(tempDir);
+            string ext = Path.GetExtension(desiredName);
+            string baseName = Path.GetFileNameWithoutExtension(desiredName);
+            string dest = Path.Combine(tempDir, baseName + ext);
+            int n = 1;
+            while (File.Exists(dest))
+            {
+                dest = Path.Combine(tempDir, $"{baseName}_{n}{ext}");
+                n++;
+            }
+            File.Copy(item.FullPath, dest, overwrite: false);
+            item.ExportPath = dest;
+            RefreshItemsUi();
+            return true;
+        }
+        catch
+        {
+            // Fallback: display rename only
+            RefreshItemsUi();
+            return false;
+        }
+    }
+
+    private void PromptRenameItem(ShelfItem item)
+    {
+        using var form = new Form
+        {
+            Text = "CrispDock – Umbenennen",
+            StartPosition = FormStartPosition.CenterParent,
+            FormBorderStyle = FormBorderStyle.FixedDialog,
+            MaximizeBox = false,
+            MinimizeBox = false,
+            ShowInTaskbar = false,
+            ClientSize = new Size(420, 150),
+            BackColor = Bg,
+            ForeColor = Text1
+        };
+        var lbl = new Label { Text = "Neuer Name:", AutoSize = true, Location = new Point(14, 16), ForeColor = Text2 };
+        var tb = new TextBox { Text = item.DisplayName, Location = new Point(14, 40), Width = 390, BackColor = CardBg, ForeColor = Text1, BorderStyle = BorderStyle.FixedSingle };
+        var ok = new Button { Text = "OK", DialogResult = DialogResult.OK, Location = new Point(248, 100), Width = 75, FlatStyle = FlatStyle.Flat, BackColor = SecondaryBtnBg, ForeColor = SecondaryBtnText };
+        var cancel = new Button { Text = "Abbrechen", DialogResult = DialogResult.Cancel, Location = new Point(329, 100), Width = 75, FlatStyle = FlatStyle.Flat, BackColor = SecondaryBtnBg, ForeColor = SecondaryBtnText };
+        ok.FlatAppearance.BorderColor = SecondaryBtnBorder;
+        cancel.FlatAppearance.BorderColor = SecondaryBtnBorder;
+        form.Controls.AddRange(new Control[] { lbl, tb, ok, cancel });
+        form.AcceptButton = ok;
+        form.CancelButton = cancel;
+        if (form.ShowDialog(this) == DialogResult.OK)
+        {
+            var name = tb.Text?.Trim() ?? string.Empty;
+            if (!string.IsNullOrWhiteSpace(name))
+                TryApplyExportName(item, name);
+        }
+    }
+
+    private void ResetItemName(ShelfItem item)
+    {
+        CleanupExportPath(item);
+        item.DisplayName = string.IsNullOrWhiteSpace(item.OriginalName) ? Path.GetFileName(item.FullPath) : item.OriginalName;
+        RefreshItemsUi();
+    }
+
+    private void AnonymizeItemName(ShelfItem item)
+    {
+        TryApplyExportName(item, MakeHashedName(string.IsNullOrWhiteSpace(item.OriginalName) ? item.DisplayName : item.OriginalName));
+    }
+
+
+    private void ShowItemContextMenu(ShelfItem item, Point screenPoint)
+    {
+        var menu = new ContextMenuStrip();
+        menu.Renderer = new ToolStripProfessionalRenderer();
+
+        var rename = new ToolStripMenuItem("Umbenennen...");
+        rename.Click += (_, _) => PromptRenameItem(item);
+
+        var anonymize = new ToolStripMenuItem("Namen anonymisieren (Hash)");
+        anonymize.Click += (_, _) => AnonymizeItemName(item);
+
+        var reset = new ToolStripMenuItem("Originalnamen wiederherstellen");
+        reset.Click += (_, _) => ResetItemName(item);
+        reset.Enabled = item.HasCustomName || !string.IsNullOrWhiteSpace(item.ExportPath);
+
+        var copyName = new ToolStripMenuItem("Namen kopieren");
+        copyName.Click += (_, _) => { try { Clipboard.SetText(item.DisplayName); } catch { } };
+
+        var open = new ToolStripMenuItem("Öffnen");
+        open.Click += (_, _) => { try { var p = item.FullPath; if (File.Exists(p) || Directory.Exists(p)) Process.Start(new ProcessStartInfo(p) { UseShellExecute = true }); } catch { } };
+
+        var remove = new ToolStripMenuItem("Entfernen");
+        remove.Click += (_, _) => RemoveItem(item);
+
+        menu.Items.Add(rename);
+        menu.Items.Add(anonymize);
+        menu.Items.Add(reset);
+        menu.Items.Add(new ToolStripSeparator());
+        menu.Items.Add(copyName);
+        menu.Items.Add(open);
+        menu.Items.Add(new ToolStripSeparator());
+        menu.Items.Add(remove);
+        menu.Show(screenPoint);
+    }
+
     private static readonly HashSet<string> TextPreviewExtensions = new(StringComparer.OrdinalIgnoreCase)
     {
         ".txt", ".md", ".markdown", ".log", ".json", ".xml", ".csv", ".tsv", ".ini", ".cfg", ".conf",
@@ -1768,15 +1956,18 @@ public sealed class ShelfForm : Form
                 var usedNames = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
                 foreach (var item in _items)
                 {
-                    if (Directory.Exists(item.FullPath))
+                    string source = item.EffectivePath;
+                    string name = Path.GetFileName(source.TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar));
+                    if (string.IsNullOrWhiteSpace(name)) name = item.DisplayName;
+                    if (Directory.Exists(source))
                     {
-                        AddDirectoryToZip(archive, item.FullPath, Path.GetFileName(item.FullPath.TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar)), usedNames);
+                        AddDirectoryToZip(archive, source, name, usedNames);
                         addedEntries++;
                     }
-                    else if (File.Exists(item.FullPath))
+                    else if (File.Exists(source))
                     {
-                        string entryName = MakeUniqueEntryName(Path.GetFileName(item.FullPath), usedNames);
-                        archive.CreateEntryFromFile(item.FullPath, entryName, CompressionLevel.Fastest);
+                        string entryName = MakeUniqueEntryName(name, usedNames);
+                        archive.CreateEntryFromFile(source, entryName, CompressionLevel.Fastest);
                         addedEntries++;
                     }
                 }
@@ -1791,15 +1982,17 @@ public sealed class ShelfForm : Form
             }
 
             CleanupOwnedTempFilesExcept(null);
-            foreach (var item in _items) item.Dispose();
+            foreach (var item in _items) { CleanupExportPath(item); item.Dispose(); }
             _items.Clear();
             _ownedTempFiles.Clear();
 
             _ownedTempFiles.Add(zipPath);
+            var zipDn = Path.GetFileName(zipPath);
             _items.Add(new ShelfItem
             {
                 FullPath = zipPath,
-                DisplayName = Path.GetFileName(zipPath),
+                DisplayName = zipDn,
+                OriginalName = zipDn,
                 SizeBytes = new FileInfo(zipPath).Length,
                 IsTemporary = true,
                 IconBitmap = IconHelper.GetIconBitmap(zipPath, large: true)
@@ -1855,6 +2048,7 @@ public sealed class ShelfForm : Form
     private void RemoveItem(ShelfItem item)
     {
         if (!_items.Remove(item)) return;
+        CleanupExportPath(item);
         if (item.IsTemporary && _ownedTempFiles.Contains(item.FullPath))
         {
             _ownedTempFiles.Remove(item.FullPath);
@@ -1889,7 +2083,7 @@ public sealed class ShelfForm : Form
         var toCleanup = cleanupTemp
             ? _items.Where(i => i.IsTemporary && _ownedTempFiles.Contains(i.FullPath)).Select(i => i.FullPath).ToList()
             : new List<string>();
-        foreach (var item in _items) item.Dispose();
+        foreach (var item in _items) { CleanupExportPath(item); item.Dispose(); }
         _items.Clear();
         if (cleanupTemp)
         {
@@ -1909,6 +2103,7 @@ public sealed class ShelfForm : Form
     private void CloseShelf(bool userRequested)
     {
         try { _fadeTimer?.Stop(); } catch { }
+        foreach (var item in _items) { CleanupExportPath(item); }
         foreach (var item in _items) item.Dispose();
         var tempFiles = _items.Where(i => i.IsTemporary && _ownedTempFiles.Contains(i.FullPath)).Select(i => i.FullPath).ToList();
         _items.Clear();
@@ -1961,7 +2156,7 @@ public sealed class ShelfForm : Form
             e.CloseReason == CloseReason.TaskManagerClosing || e.CloseReason == CloseReason.ApplicationExitCall)
         {
             CleanupOwnedTempFilesExcept(null);
-            foreach (var item in _items) item.Dispose();
+            foreach (var item in _items) { CleanupExportPath(item); item.Dispose(); }
             _items.Clear();
             base.OnFormClosing(e);
             return;

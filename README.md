@@ -47,7 +47,8 @@ CrispDock is built for the small but constant friction of moving files between f
 - **Drag in files and folders** (`FileDrop`)
 - **Drag in images** (bitmap/browser image drops are saved as temporary PNGs)
 - **Drag in text or URLs** (saved as `.url` or `.txt` items)
-- Clean item cards with **real Windows file icons**, filename, size/type, and one-click remove
+- Clean item cards with **real Windows file icons/thumbnails**, filename, size/type, and one-click remove
+- **Rename or anonymize names** (right-click item: rename, hash/anonymize, reset)
 - **Double-click preview** for text files (and quick open for other files/folders)
 
 ### Drag Out & One-Click ZIP
