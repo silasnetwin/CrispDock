@@ -42,6 +42,7 @@ public sealed class SettingsForm : Form
 
     private readonly Panel _header;
     private readonly CloseGlyphButton _closeBtn;
+    private readonly Panel _footerSeparator;
 
     private uint _capturedModifiers;
     private uint _capturedKey;
@@ -84,7 +85,7 @@ public sealed class SettingsForm : Form
         StartPosition = FormStartPosition.CenterScreen;
         ShowInTaskbar = false;
         AutoScaleMode = AutoScaleMode.Dpi;
-        ClientSize = new Size(560, 570);
+        ClientSize = new Size(560, 590);
         BackColor = Bg;
         ForeColor = Text1;
         Font = new Font("Segoe UI", 9.5f, FontStyle.Regular);
@@ -201,47 +202,49 @@ public sealed class SettingsForm : Form
         _themeControl.SelectedIndexChanged += (_, _) => ApplyTheme(ResolveTheme(IndexToTheme(_themeControl.SelectedIndex)));
         y += 64;
 
-        // Footer
-        int buttonsY = 474;
-        int footerH = 36;
+        // Actions (left-aligned under main content column)
+        int buttonsY = _themeControl.Bottom + 18;
+        const int footerH = 36;
         _saveBtn = new RoundedButton
         {
             Text = "Speichern",
-            Location = new Point(360, buttonsY),
+            Location = new Point(24, buttonsY),
             Size = new Size(96, footerH),
-            IsPrimary = true,
-            Anchor = AnchorStyles.Bottom | AnchorStyles.Right
+            IsPrimary = true
         };
         _saveBtn.Click += SaveBtn_Click;
 
         _cancelBtn = new RoundedButton
         {
             Text = "Abbrechen",
-            Location = new Point(464, buttonsY),
-            Size = new Size(92, footerH),
-            Anchor = AnchorStyles.Bottom | AnchorStyles.Right
+            Location = new Point(128, buttonsY),
+            Size = new Size(96, footerH)
         };
         _cancelBtn.Click += (_, _) => Close();
 
-        int linksY = 526;
-        _versionLabel = MakeLabel($"CrispDock {_versionText}", new Point(24, linksY), Text2, 8.75f);
-        _versionLabel.Anchor = AnchorStyles.Bottom | AnchorStyles.Left;
+        int separatorY = buttonsY + footerH + 20;
+        _footerSeparator = new Panel
+        {
+            Location = new Point(0, separatorY),
+            Size = new Size(ClientSize.Width, 1),
+            Anchor = AnchorStyles.Left | AnchorStyles.Right | AnchorStyles.Top,
+            BackColor = IsLight ? Color.FromArgb(229, 229, 234) : Color.FromArgb(34, 41, 56)
+        };
+
+        int footerY = separatorY + 14;
+        _versionLabel = MakeLabel($"CrispDock {_versionText}", new Point(24, footerY + 2), Text2, 8.75f);
 
         _updatesLink = new LinkButtonFlat
         {
             Text = "Nach Updates suchen",
-            Location = new Point(142, linksY - 2),
-            AutoSize = true,
-            Anchor = AnchorStyles.Bottom | AnchorStyles.Left
+            AutoSize = true
         };
         _updatesLink.Click += (_, _) => _onCheckUpdates?.Invoke();
 
         _uninstallLink = new LinkButtonFlat
         {
             Text = "Deinstallieren",
-            Location = new Point(292, linksY - 2),
-            AutoSize = true,
-            Anchor = AnchorStyles.Bottom | AnchorStyles.Left
+            AutoSize = true
         };
         _uninstallLink.Click += (_, _) => _onUninstall?.Invoke();
 
@@ -258,15 +261,16 @@ public sealed class SettingsForm : Form
         Controls.Add(_autoUpdate);
         Controls.Add(themeLabel);
         Controls.Add(_themeControl);
+        Controls.Add(_saveBtn);
+        Controls.Add(_cancelBtn);
+        Controls.Add(_footerSeparator);
         Controls.Add(_versionLabel);
         Controls.Add(_updatesLink);
         Controls.Add(_uninstallLink);
-        Controls.Add(_saveBtn);
-        Controls.Add(_cancelBtn);
-
 
         UpdateSensitivityEnabled();
         UpdateHotkeyEnabled();
+        LayoutFooterLinks();
         ApplyTheme(_uiTheme);
     }
     protected override void OnHandleCreated(EventArgs e)
@@ -305,6 +309,22 @@ public sealed class SettingsForm : Form
         _closeBtn.Size = new Size(30, 30);
         _closeBtn.Location = new Point(ClientSize.Width - 44, 14);
         _closeBtn.BringToFront();
+        LayoutFooterLinks();
+    }
+
+    private void LayoutFooterLinks()
+    {
+        if (_footerSeparator == null || _updatesLink == null || _uninstallLink == null || _versionLabel == null) return;
+
+        int footerY = _footerSeparator.Bottom + 14;
+        _versionLabel.Location = new Point(24, footerY + 2);
+
+        // Right-align links in footer row: [Nach Updates suchen] 16px [Deinstallieren]
+        int rightEdge = ClientSize.Width - 24;
+        int uninstallWidth = _uninstallLink.PreferredSize.Width;
+        int updatesWidth = _updatesLink.PreferredSize.Width;
+        _uninstallLink.Location = new Point(rightEdge - uninstallWidth, footerY);
+        _updatesLink.Location = new Point(_uninstallLink.Left - 16 - updatesWidth, footerY);
     }
 
     private void Header_MouseDown(object? sender, MouseEventArgs e)
@@ -326,7 +346,7 @@ public sealed class SettingsForm : Form
 
     private static string CleanVersion(string? v)
     {
-        if (string.IsNullOrWhiteSpace(v)) return "v1.1.6";
+        if (string.IsNullOrWhiteSpace(v)) return "v1.1.7";
         v = v.Trim();
         int plus = v.IndexOf('+');
         if (plus >= 0) v = v[..plus];
@@ -432,6 +452,7 @@ public sealed class SettingsForm : Form
         _autoUpdate.ApplyTheme(IsLight, Accent);
         _updatesLink.ApplyTheme(IsLight, Accent);
         _uninstallLink.ApplyTheme(IsLight, Accent);
+        _footerSeparator.BackColor = IsLight ? Color.FromArgb(229, 229, 234) : Color.FromArgb(34, 41, 56);
 
         _versionLabel.ForeColor = Text2;
         Invalidate();
@@ -453,6 +474,9 @@ public sealed class SettingsForm : Form
                 else
                     lbl.ForeColor = Text2;
                 lbl.BackColor = Color.Transparent;
+                break;
+            case Panel p when ReferenceEquals(p, _footerSeparator):
+                p.BackColor = IsLight ? Color.FromArgb(229, 229, 234) : Color.FromArgb(34, 41, 56);
                 break;
             case Panel p:
                 p.BackColor = Bg;
