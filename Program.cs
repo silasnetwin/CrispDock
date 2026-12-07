@@ -40,7 +40,9 @@ internal static class Program
         // Apply autostart state from settings (best effort, keeps registry in sync)
         try { SettingsForm.ApplyAutoStart(settings.AutoStartEnabled); } catch { /* ignore */ }
 
+        CrispDockPluginRuntime.Start();
         using var context = new CrispDockContext(settings);
         Application.Run(context);
     }
 }
+
