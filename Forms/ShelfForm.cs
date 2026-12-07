@@ -1509,51 +1509,121 @@ public sealed class ShelfForm : Form
         {
             Text = "CrispDock – Vorschau",
             StartPosition = FormStartPosition.CenterParent,
+            FormBorderStyle = FormBorderStyle.None,
             Size = new Size(760, 560),
-            MinimumSize = new Size(420, 320),
+            MinimumSize = new Size(460, 340),
             BackColor = bg,
             ForeColor = fg,
             ShowInTaskbar = false,
-            KeyPreview = true,
-            Icon = this.Icon
+            KeyPreview = true
+
+        };
+
+        // Rounded corners/border (Win11 DWM)
+        form.HandleCreated += (_, _) =>
+        {
+            try
+            {
+                if (!OperatingSystem.IsWindowsVersionAtLeast(10, 0, 22000)) return;
+                int pref = DWMWCP_ROUND;
+                DwmSetWindowAttribute(form.Handle, DWMWA_WINDOW_CORNER_PREFERENCE, ref pref, sizeof(int));
+                int borderColor = IsLight ? 0x00D7D2D2 : 0x0047342A; // COLORREF 0x00BBGGRR
+                DwmSetWindowAttribute(form.Handle, DWMWA_BORDER_COLOR, ref borderColor, sizeof(int));
+            }
+            catch { }
+        };
+        form.Paint += (_, e) =>
+        {
+            e.Graphics.SmoothingMode = SmoothingMode.AntiAlias;
+            using var pen = new Pen(Border, 1);
+            var rect = new Rectangle(0, 0, form.ClientSize.Width - 1, form.ClientSize.Height - 1);
+            using var pathShape = RoundedRect(rect, 10);
+            e.Graphics.DrawPath(pen, pathShape);
         };
 
         var header = new Panel
         {
             Dock = DockStyle.Top,
-            Height = 56,
+            Height = 64,
             BackColor = bg,
-            Padding = new Padding(16, 10, 16, 8)
+            Padding = new Padding(16, 10, 16, 0)
         };
-
-        var titleLabel = new Label
+        header.Paint += (_, e) =>
         {
-            Text = title,
-            Font = new Font("Segoe UI Semibold", 12f, FontStyle.Bold),
-            ForeColor = fg,
-            AutoSize = false,
-            Dock = DockStyle.Top,
-            Height = 24
+            var g = e.Graphics;
+            g.SmoothingMode = SmoothingMode.AntiAlias;
+            g.TextRenderingHint = System.Drawing.Text.TextRenderingHint.ClearTypeGridFit;
+            DrawMiniDockIcon(g, new Rectangle(14, 14, 20, 20), Cyan);
+            using var titleFont = new Font("Segoe UI Semibold", 11.25f, FontStyle.Bold);
+            using var titleBrush = new SolidBrush(Text1);
+            g.DrawString("Vorschau", titleFont, titleBrush, new PointF(40, 12));
+            using var nameFont = new Font("Segoe UI", 9f, FontStyle.Regular);
+            using var nameBrush = new SolidBrush(Text2);
+            var nameRect = new RectangleF(40, 36, header.Width - 96, 20);
+            using var sf = new StringFormat { Trimming = StringTrimming.EllipsisPath, FormatFlags = StringFormatFlags.NoWrap };
+            g.DrawString(title, nameFont, nameBrush, nameRect, sf);
+            using var sepPen = new Pen(HeaderSep, 1);
+            g.DrawLine(sepPen, 12, header.Height - 1, header.Width - 12, header.Height - 1);
         };
 
-        var pathLabel = new Label
+        bool closeHover = false;
+        var closeBtn = new Panel
         {
-            Text = path,
-            Font = new Font("Segoe UI", 8.5f, FontStyle.Regular),
-            ForeColor = fg2,
-            AutoSize = false,
-            Dock = DockStyle.Top,
-            Height = 18
+            Size = new Size(28, 28),
+            Anchor = AnchorStyles.Top | AnchorStyles.Right,
+            BackColor = Color.Transparent,
+            Cursor = Cursors.Hand
         };
+        closeBtn.Location = new Point(form.ClientSize.Width - 38, 10);
+        closeBtn.Paint += (_, e) =>
+        {
+            var g = e.Graphics;
+            g.SmoothingMode = SmoothingMode.AntiAlias;
+            var rect = new Rectangle(0, 0, closeBtn.Width - 1, closeBtn.Height - 1);
+            if (closeHover)
+            {
+                using var bgBrush = new SolidBrush(CloseHoverBg);
+                using var pth = RoundedRect(rect, 14);
+                g.FillPath(bgBrush, pth);
+            }
+            using var pen = new Pen(closeHover ? CloseHoverFg : CloseFg, 1.6f);
+            int cx = closeBtn.Width / 2; int cy = closeBtn.Height / 2; int s = 4;
+            g.DrawLine(pen, cx - s, cy - s, cx + s, cy + s);
+            g.DrawLine(pen, cx + s, cy - s, cx - s, cy + s);
+        };
+        closeBtn.MouseEnter += (_, _) => { closeHover = true; closeBtn.Invalidate(); };
+        closeBtn.MouseLeave += (_, _) => { closeHover = false; closeBtn.Invalidate(); };
+        closeBtn.Click += (_, _) => form.Close();
+        header.Controls.Add(closeBtn);
+        form.Resize += (_, _) => closeBtn.Left = form.ClientSize.Width - 38;
 
-        header.Controls.Add(pathLabel);
-        header.Controls.Add(titleLabel);
+        // Drag window by header
+        header.MouseDown += (_, e) =>
+        {
+            if (e.Button != MouseButtons.Left) return;
+            try { ReleaseCapture(); SendMessage(form.Handle, WM_NCLBUTTONDOWN, (IntPtr)HTCAPTION, IntPtr.Zero); } catch { }
+        };
 
         var body = new Panel
         {
             Dock = DockStyle.Fill,
             BackColor = bg,
-            Padding = new Padding(16, 0, 16, 16)
+            Padding = new Padding(16, 12, 16, 12)
+        };
+
+        var textHost = new Panel
+        {
+            Dock = DockStyle.Fill,
+            BackColor = card,
+            Padding = new Padding(1)
+        };
+        textHost.Paint += (_, e) =>
+        {
+            e.Graphics.SmoothingMode = SmoothingMode.AntiAlias;
+            using var pen = new Pen(CardBorder, 1);
+            var rect = new Rectangle(0, 0, textHost.ClientSize.Width - 1, textHost.ClientSize.Height - 1);
+            using var pth = RoundedRect(rect, 10);
+            e.Graphics.DrawPath(pen, pth);
         };
 
         var box = new TextBox
@@ -1565,60 +1635,102 @@ public sealed class ShelfForm : Form
             Dock = DockStyle.Fill,
             BackColor = card,
             ForeColor = fg,
-            BorderStyle = BorderStyle.FixedSingle,
+            BorderStyle = BorderStyle.None,
             Font = new Font("Cascadia Mono", 9.5f, FontStyle.Regular),
             Text = content.Replace("\r\n", "\n").Replace("\n", Environment.NewLine),
             HideSelection = false
         };
-
-        // Fallback font if Cascadia Mono is missing
         try { _ = box.Font.Height; } catch { box.Font = new Font("Consolas", 9.5f, FontStyle.Regular); }
+
+        var innerPad = new Panel { Dock = DockStyle.Fill, BackColor = card, Padding = new Padding(10) };
+        innerPad.Controls.Add(box);
+        textHost.Controls.Add(innerPad);
+        body.Controls.Add(textHost);
 
         var footer = new Panel
         {
             Dock = DockStyle.Bottom,
-            Height = 48,
+            Height = 58,
             BackColor = bg,
-            Padding = new Padding(16, 8, 16, 8)
+            Padding = new Padding(16, 10, 16, 12)
+        };
+        footer.Paint += (_, e) =>
+        {
+            using var sepPen = new Pen(HeaderSep, 1);
+            e.Graphics.DrawLine(sepPen, 12, 0, footer.Width - 12, 0);
         };
 
-        var openBtn = new Button
+        var metaLabel = new Label
         {
-            Text = "Extern öffnen",
-            AutoSize = true,
-            Anchor = AnchorStyles.Right | AnchorStyles.Top,
-            FlatStyle = FlatStyle.Flat,
-            BackColor = SecondaryBtnBg,
-            ForeColor = SecondaryBtnText
+            Text = path,
+            Font = new Font("Segoe UI", 8.25f, FontStyle.Regular),
+            ForeColor = fg2,
+            AutoSize = false,
+            Location = new Point(16, 18),
+            Height = 18,
+            Width = 420,
+            Anchor = AnchorStyles.Left | AnchorStyles.Top | AnchorStyles.Right
         };
-        openBtn.FlatAppearance.BorderColor = SecondaryBtnBorder;
+
+        Panel MakeButton(string text, bool primary)
+        {
+            var p = new Panel { Size = new Size(primary ? 118 : 100, 34), BackColor = Color.Transparent, Cursor = Cursors.Hand, Anchor = AnchorStyles.Top | AnchorStyles.Right };
+            bool hover = false;
+            p.Paint += (_, e) =>
+            {
+                var g = e.Graphics;
+                g.SmoothingMode = SmoothingMode.AntiAlias;
+                g.TextRenderingHint = System.Drawing.Text.TextRenderingHint.ClearTypeGridFit;
+                var rect = new Rectangle(0, 0, p.Width - 1, p.Height - 1);
+                using var pth = RoundedRect(rect, 10);
+                if (primary)
+                {
+                    Color c1 = hover ? ActionGradHover1 : ActionGrad1;
+                    Color c2 = hover ? ActionGradHover2 : ActionGrad2;
+                    using var brush = new LinearGradientBrush(rect, c1, c2, LinearGradientMode.Horizontal);
+                    g.FillPath(brush, pth);
+                    using var bpen = new Pen(ActionBorder, 1);
+                    g.DrawPath(bpen, pth);
+                    using var f = new Font("Segoe UI Semibold", 9f, FontStyle.Bold);
+                    using var tb = new SolidBrush(ActionText);
+                    var sf = new StringFormat { Alignment = StringAlignment.Center, LineAlignment = StringAlignment.Center };
+                    g.DrawString(text, f, tb, rect, sf);
+                }
+                else
+                {
+                    using var bgBrush = new SolidBrush(hover ? SecondaryBtnHoverBg : SecondaryBtnBg);
+                    using var bpen = new Pen(SecondaryBtnBorder, 1);
+                    g.FillPath(bgBrush, pth);
+                    g.DrawPath(bpen, pth);
+                    using var f = new Font("Segoe UI", 9f, FontStyle.Regular);
+                    using var tb = new SolidBrush(SecondaryBtnText);
+                    var sf = new StringFormat { Alignment = StringAlignment.Center, LineAlignment = StringAlignment.Center };
+                    g.DrawString(text, f, tb, rect, sf);
+                }
+            };
+            p.MouseEnter += (_, _) => { hover = true; p.Invalidate(); };
+            p.MouseLeave += (_, _) => { hover = false; p.Invalidate(); };
+            return p;
+        }
+
+        var openBtn = MakeButton("Extern öffnen", primary: true);
+        var closeAction = MakeButton("Schließen", primary: false);
+        closeAction.Click += (_, _) => form.Close();
         openBtn.Click += (_, _) =>
         {
             try { Process.Start(new ProcessStartInfo(path) { UseShellExecute = true }); } catch { }
         };
 
-        var closeBtn = new Button
-        {
-            Text = "Schließen",
-            AutoSize = true,
-            Anchor = AnchorStyles.Right | AnchorStyles.Top,
-            FlatStyle = FlatStyle.Flat,
-            BackColor = SecondaryBtnBg,
-            ForeColor = SecondaryBtnText
-        };
-        closeBtn.FlatAppearance.BorderColor = SecondaryBtnBorder;
-        closeBtn.Click += (_, _) => form.Close();
-
-        // layout footer buttons
+        footer.Controls.Add(metaLabel);
         footer.Controls.Add(openBtn);
-        footer.Controls.Add(closeBtn);
+        footer.Controls.Add(closeAction);
         footer.Layout += (_, _) =>
         {
-            closeBtn.Location = new Point(footer.ClientSize.Width - closeBtn.Width - 10, 8);
-            openBtn.Location = new Point(closeBtn.Left - openBtn.Width - 8, 8);
+            closeAction.Location = new Point(footer.ClientSize.Width - closeAction.Width - 16, 10);
+            openBtn.Location = new Point(closeAction.Left - openBtn.Width - 8, 10);
+            metaLabel.Width = Math.Max(80, openBtn.Left - metaLabel.Left - 12);
         };
 
-        body.Controls.Add(box);
         form.Controls.Add(body);
         form.Controls.Add(footer);
         form.Controls.Add(header);
@@ -1631,6 +1743,7 @@ public sealed class ShelfForm : Form
         form.Shown += (_, _) => { box.SelectionStart = 0; box.SelectionLength = 0; };
         form.Show(this);
     }
+
     private void PackAsZip()
     {
         if (_items.Count == 0) return;
