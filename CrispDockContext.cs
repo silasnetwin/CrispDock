@@ -1,3 +1,4 @@
+using System.Diagnostics;
 using CrispDock.Core;
 using CrispDock.Forms;
 using CrispDock.Settings;
@@ -11,9 +12,11 @@ internal sealed class CrispDockContext : ApplicationContext
     private readonly ShelfForm _shelf;
     private readonly MouseHook _mouseHook;
     private readonly HotkeyManager _hotkeyManager;
+    private readonly UpdateManager _updateManager;
     private AppSettings _settings;
     private SettingsForm? _settingsForm;
     private bool _exitRequested;
+    private bool _updateCheckInFlight;
 
     public CrispDockContext(AppSettings settings)
     {
@@ -52,7 +55,17 @@ internal sealed class CrispDockContext : ApplicationContext
         _mouseHook = new MouseHook();
         _mouseHook.ShakeDetected += OnShakeDetected;
 
+        _updateManager = new UpdateManager("silasnetwin", "CrispDock");
+        _trayIcon.BalloonTipClicked += (_, _) =>
+        {
+            if (_updateManager.AvailableUpdate != null)
+                InstallAvailableUpdateAsync();
+        };
+
         ApplySettings(_settings, save: false);
+
+        if (_settings.AutoUpdateEnabled)
+            _ = CheckForUpdatesAsync(manual: false);
 
         // Ensure the app exits cleanly.
         Application.ApplicationExit += (_, _) => Cleanup();
@@ -78,14 +91,20 @@ internal sealed class CrispDockContext : ApplicationContext
     private void ShowNativeMenu()
     {
         const uint CMD_OPEN = 1;
-        const uint CMD_SETTINGS = 2;
-        const uint CMD_UNINSTALL = 3;
-        const uint CMD_EXIT = 4;
+        const uint CMD_UPDATE = 2;
+        const uint CMD_SETTINGS = 3;
+        const uint CMD_UNINSTALL = 4;
+        const uint CMD_EXIT = 5;
 
         string hotkey = _settings.HotkeyEnabled ? $"\t{_settings.HotkeyDisplay}" : string.Empty;
+        string updateLabel = _updateManager.AvailableUpdate != null
+            ? $"Update installieren (v{_updateManager.AvailableUpdate.Version})..."
+            : "Nach Updates suchen...";
+
         var selected = NativeTrayMenu.Show(_menuOwner.Handle,
             new NativeTrayMenu.MenuItem(CMD_OPEN, $"Shelf öffnen{hotkey}"),
             new NativeTrayMenu.MenuItem(0, string.Empty, Separator: true),
+            new NativeTrayMenu.MenuItem(CMD_UPDATE, updateLabel),
             new NativeTrayMenu.MenuItem(CMD_SETTINGS, "Einstellungen..."),
             new NativeTrayMenu.MenuItem(CMD_UNINSTALL, "Deinstallieren..."),
             new NativeTrayMenu.MenuItem(0, string.Empty, Separator: true),
@@ -95,12 +114,15 @@ internal sealed class CrispDockContext : ApplicationContext
         switch (selected)
         {
             case CMD_OPEN: ShowShelfAtCursor(); break;
+            case CMD_UPDATE:
+                if (_updateManager.AvailableUpdate != null) InstallAvailableUpdateAsync();
+                else _ = CheckForUpdatesAsync(manual: true);
+                break;
             case CMD_SETTINGS: OpenSettings(); break;
             case CMD_UNINSTALL: UninstallApp(); break;
             case CMD_EXIT: ExitApp(); break;
         }
     }
-
     private void OnShakeDetected(Point screenPoint)
     {
         if (_exitRequested) return;
@@ -180,6 +202,114 @@ internal sealed class CrispDockContext : ApplicationContext
         // menu is native Win32 popup (built on demand)
     }
 
+    private async Task CheckForUpdatesAsync(bool manual)
+    {
+        if (_exitRequested) return;
+        if (_updateCheckInFlight) return;
+        _updateCheckInFlight = true;
+        try
+        {
+            if (manual)
+            {
+                _trayIcon.ShowBalloonTip(1500, "CrispDock", "Suche nach Updates...", ToolTipIcon.Info);
+            }
+
+            var update = await _updateManager.CheckForUpdatesAsync().ConfigureAwait(false);
+            if (_exitRequested) return;
+
+            if (update != null)
+            {
+                _trayIcon.ShowBalloonTip(5000, "CrispDock",
+                    $"Update verfügbar: v{update.Version}\nKlicke hier oder öffne das Tray-Menü, um es zu installieren.",
+                    ToolTipIcon.Info);
+            }
+            else if (manual)
+            {
+                _trayIcon.ShowBalloonTip(2500, "CrispDock", $"Du hast bereits die neueste Version (v{Application.ProductVersion}).", ToolTipIcon.Info);
+            }
+        }
+        catch (Exception ex)
+        {
+            if (manual && !_exitRequested)
+            {
+                _trayIcon.ShowBalloonTip(3000, "CrispDock", "Update-Prüfung fehlgeschlagen: " + ex.Message, ToolTipIcon.Warning);
+            }
+        }
+        finally
+        {
+            _updateCheckInFlight = false;
+        }
+    }
+
+    private async void InstallAvailableUpdateAsync()
+    {
+        if (_exitRequested) return;
+
+        var update = _updateManager.AvailableUpdate;
+        if (update == null)
+        {
+            await CheckForUpdatesAsync(manual: true);
+            update = _updateManager.AvailableUpdate;
+            if (update == null || _exitRequested) return;
+        }
+
+        if (string.IsNullOrWhiteSpace(update.DownloadUrl))
+        {
+            try
+            {
+                Process.Start(new ProcessStartInfo
+                {
+                    FileName = update.ReleasePageUrl,
+                    UseShellExecute = true
+                });
+            }
+            catch { }
+            return;
+        }
+
+        var confirm = MessageBox.Show(_menuOwner,
+            $"CrispDock v{update.Version} ist verfügbar.\n\nJetzt herunterladen und installieren? CrispDock wird danach neu gestartet.",
+            "CrispDock Update",
+            MessageBoxButtons.YesNo,
+            MessageBoxIcon.Question,
+            MessageBoxDefaultButton.Button1);
+
+        if (confirm != DialogResult.Yes || _exitRequested) return;
+
+        try
+        {
+            _trayIcon.ShowBalloonTip(2000, "CrispDock", "Update wird heruntergeladen...", ToolTipIcon.Info);
+            string downloaded = await _updateManager.DownloadUpdateAsync(update).ConfigureAwait(false);
+            if (_exitRequested) return;
+
+            // Apply on UI thread context (ExitApp touches UI objects)
+            _menuOwner.BeginInvoke(new Action(() =>
+            {
+                try
+                {
+                    UpdateManager.ApplyUpdateAndRestart(downloaded);
+                    ExitApp();
+                }
+                catch (Exception ex)
+                {
+                    MessageBox.Show(_menuOwner,
+                        "Update konnte nicht installiert werden:\n\n" + ex.Message,
+                        "CrispDock",
+                        MessageBoxButtons.OK,
+                        MessageBoxIcon.Error);
+                }
+            }));
+        }
+        catch (Exception ex)
+        {
+            if (_exitRequested) return;
+            MessageBox.Show(_menuOwner,
+                "Update konnte nicht heruntergeladen werden:\n\n" + ex.Message,
+                "CrispDock",
+                MessageBoxButtons.OK,
+                MessageBoxIcon.Error);
+        }
+    }
     private void UninstallApp()
     {
         if (_exitRequested) return;

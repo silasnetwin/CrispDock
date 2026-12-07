@@ -28,4 +28,7 @@ public sealed class AppSettings
 
     /// <summary>"Dark" or "Light"</summary>
     public string Theme { get; set; } = "Dark";
+
+    /// <summary>Automatically check for updates on startup.</summary>
+    public bool AutoUpdateEnabled { get; set; } = true;
 }

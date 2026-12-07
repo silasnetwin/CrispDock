@@ -15,6 +15,7 @@ public sealed class SettingsForm : Form
     private readonly Label _sensitivityValue;
     private readonly CheckBox _autoClose;
     private readonly CheckBox _autoStart;
+    private readonly CheckBox _autoUpdate;
     private readonly CheckBox _hotkeyEnabled;
     private readonly TextBox _hotkeyBox;
     private readonly Button _clearHotkeyBtn;
@@ -41,7 +42,7 @@ public sealed class SettingsForm : Form
         StartPosition = FormStartPosition.CenterScreen;
         ShowInTaskbar = false;
         AutoScaleMode = AutoScaleMode.Dpi;
-        ClientSize = new Size(470, 460);
+        ClientSize = new Size(470, 492);
         BackColor = Color.FromArgb(28, 28, 28);
         ForeColor = Color.FromArgb(243, 243, 243);
         Font = new Font("Segoe UI", 9.5f, FontStyle.Regular);
@@ -170,17 +171,20 @@ public sealed class SettingsForm : Form
         _autoStart = MakeCheckBox("Mit Windows starten (Autostart)", new Point(22, 318));
         _autoStart.Checked = settings.AutoStartEnabled;
 
+        _autoUpdate = MakeCheckBox("Automatisch nach Updates suchen", new Point(22, 350));
+        _autoUpdate.Checked = settings.AutoUpdateEnabled;
+
         var themeLabel = new Label
         {
             Text = "Darstellung:",
             AutoSize = true,
-            Location = new Point(22, 354),
+            Location = new Point(22, 386),
             ForeColor = Color.FromArgb(210, 210, 210)
         };
 
         _themeCombo = new ComboBox
         {
-            Location = new Point(110, 350),
+            Location = new Point(110, 382),
             Size = new Size(160, 28),
             DropDownStyle = ComboBoxStyle.DropDownList,
             BackColor = Color.FromArgb(40, 40, 40),
@@ -196,7 +200,7 @@ public sealed class SettingsForm : Form
         _saveBtn = new Button
         {
             Text = "Speichern",
-            Location = new Point(250, 402),
+            Location = new Point(250, 434),
             Size = new Size(100, 34),
             FlatStyle = FlatStyle.Flat,
             BackColor = Color.FromArgb(0, 120, 170),
@@ -209,7 +213,7 @@ public sealed class SettingsForm : Form
         _cancelBtn = new Button
         {
             Text = "Abbrechen",
-            Location = new Point(358, 402),
+            Location = new Point(358, 434),
             Size = new Size(90, 34),
             FlatStyle = FlatStyle.Flat,
             BackColor = Color.FromArgb(45, 45, 45),
@@ -232,6 +236,7 @@ public sealed class SettingsForm : Form
         Controls.Add(_clearHotkeyBtn);
         Controls.Add(_autoClose);
         Controls.Add(_autoStart);
+        Controls.Add(_autoUpdate);
         Controls.Add(themeLabel);
         Controls.Add(_themeCombo);
         Controls.Add(_saveBtn);
@@ -438,6 +443,7 @@ public sealed class SettingsForm : Form
         _settings.ShakeSensitivity = _sensitivity.Value;
         _settings.AutoCloseAfterDragOut = _autoClose.Checked;
         _settings.AutoStartEnabled = _autoStart.Checked;
+        _settings.AutoUpdateEnabled = _autoUpdate.Checked;
         _settings.HotkeyEnabled = _hotkeyEnabled.Checked;
         _settings.HotkeyModifiers = _capturedModifiers;
         _settings.HotkeyKey = _capturedKey;

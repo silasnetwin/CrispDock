@@ -31,6 +31,7 @@ CrispDock is built for the small but constant friction of moving files between f
 - **Always ready** - lives quietly in the tray with near-zero idle overhead
 - **Fast by design** - native WinForms app with a tiny idle footprint (~17 MB private RAM)
 - **Made for real drag-and-drop workflows** - drop into Discord, Outlook, a browser upload, or any folder
+- **Stays up to date** - built-in auto-updater checks GitHub releases and installs new versions with one click
 
 ## Features
 
@@ -58,11 +59,12 @@ CrispDock is built for the small but constant friction of moving files between f
 - **Clear** button and auto-close-after-drag-out option
 
 ### Tray, Hotkey & Settings
-- **System tray** app with quick menu (*Open shelf*, *Settings*, *Exit*)
+- **System tray** app with quick menu (*Open shelf*, *Settings*, *Check for updates*, *Exit*)
 - **Global hotkey** (default: `Ctrl + Shift + D`, configurable)
 - **Light/Dark mode** (Apple-inspired light theme, switchable in settings)
 - **Auto-close after drag-out** (optional)
 - **Run at startup** (optional, `HKCU\...\Run`)
+- **Auto-update** (optional, checks GitHub releases and installs with one click)
 - **Uninstall from tray** (optionally removes local settings/data)
 - Settings saved locally in `%AppData%\CrispDock\settings.json`
 
@@ -95,11 +97,21 @@ CrispDock is built for the small but constant friction of moving files between f
 
 ### Option 1 - Download (recommended)
 
-1. Download the latest `CrispDock.exe` from the [Releases](../../releases) page.
+1. Download the latest `CrispDock.exe` from the [Releases](https://github.com/silasnetwin/CrispDock/releases/latest) page.
 2. Place it somewhere permanent (for example `C:\Tools\CrispDock\CrispDock.exe`).
 3. Launch it - CrispDock will appear in the system tray.
 
-### Option 2 - Build from source
+> Requires the [.NET 10 Desktop Runtime](https://dotnet.microsoft.com/download/dotnet/10.0) (Windows x64).
+
+### Option 2 - One-line install (PowerShell)
+
+Installs the latest release to `%LOCALAPPDATA%\Programs\CrispDock` and starts CrispDock:
+
+```powershell
+irm https://raw.githubusercontent.com/silasnetwin/CrispDock/main/tools/install.ps1 | iex
+```
+
+### Option 3 - Build from source
 
 **Requirements**
 - Windows 10/11
@@ -139,6 +151,7 @@ Available options include:
 - Global hotkey (modifier + key)
 - Auto-close after drag-out
 - Run at startup
+- Auto-update check on startup
 
 ## Project Structure
 
