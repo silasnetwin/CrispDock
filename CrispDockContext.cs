@@ -153,7 +153,12 @@ internal sealed class CrispDockContext : ApplicationContext
             return;
         }
 
-        _settingsForm = new SettingsForm(_settings, ApplySettings);
+        _settingsForm = new SettingsForm(
+            _settings,
+            ApplySettings,
+            onCheckUpdates: () => _ = CheckForUpdatesAsync(manual: true),
+            onUninstall: () => { _settingsForm?.Close(); UninstallApp(); },
+            versionText: Application.ProductVersion);
         _settingsForm.FormClosed += (_, _) => _settingsForm = null;
         _settingsForm.Show();
         _settingsForm.Activate();
