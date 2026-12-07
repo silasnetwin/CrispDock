@@ -18,6 +18,15 @@ public sealed class ShelfForm : Form
     [DllImport("dwmapi.dll")]
     private static extern int DwmSetWindowAttribute(IntPtr hwnd, int attr, ref int attrValue, int attrSize);
 
+    [DllImport("user32.dll")]
+    private static extern bool ReleaseCapture();
+
+    [DllImport("user32.dll")]
+    private static extern IntPtr SendMessage(IntPtr hWnd, int Msg, IntPtr wParam, IntPtr lParam);
+
+    private const int WM_NCLBUTTONDOWN = 0xA1;
+    private const int HTCAPTION = 0x2;
+
     private readonly List<ShelfItem> _items = new();
     private readonly AppSettings _settings;
     private readonly HashSet<string> _ownedTempFiles = new(StringComparer.OrdinalIgnoreCase);
@@ -112,6 +121,8 @@ public sealed class ShelfForm : Form
             Padding = new Padding(0)
         };
         _header.Paint += Header_Paint;
+        _header.MouseDown += Header_MouseDown;
+        _header.Cursor = Cursors.SizeAll;
 
         _closeBtn = new Panel
         {
@@ -358,6 +369,18 @@ public sealed class ShelfForm : Form
         }
 
         return false;
+    }
+
+    private void Header_MouseDown(object? sender, MouseEventArgs e)
+    {
+        if (e.Button != MouseButtons.Left) return;
+        // Allow dragging the borderless window by its header.
+        try
+        {
+            ReleaseCapture();
+            SendMessage(Handle, WM_NCLBUTTONDOWN, (IntPtr)HTCAPTION, IntPtr.Zero);
+        }
+        catch { }
     }
 
     private void ShelfForm_KeyDown(object? sender, KeyEventArgs e)

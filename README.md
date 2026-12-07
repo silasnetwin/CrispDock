@@ -35,13 +35,15 @@ CrispDock is built for the small but constant friction of moving files between f
 ## Features
 
 ### Shake-to-Open
-- **Low-level mouse hook (`WH_MOUSE_LL`)** detects a quick left-right shake **while the left mouse button is held** (the natural "I'm dragging something" gesture)
+- **Low-level mouse hook (`WH_MOUSE_LL`)** detects a quick left-right shake **while dragging a file** (left mouse button held during a real drag operation)
 - Opens the shelf instantly near the cursor
+- Ignores plain mouse shakes/click-drags that are not a file drag
 - **Sensitivity slider** in settings (tune how easy it is to trigger)
 - Can be disabled entirely if you prefer hotkey-only mode
 
 ### Floating Multi-File Shelf
 - Compact, modern **Windows 11 dark UI** (borderless, topmost, rounded corners, smooth fade-in)
+- **Movable window** - grab the header to place the shelf where you want it
 - **Drag in files and folders** (`FileDrop`)
 - **Drag in images** (bitmap/browser image drops are saved as temporary PNGs)
 - **Drag in text or URLs** (saved as `.url` or `.txt` items)
@@ -63,7 +65,7 @@ CrispDock is built for the small but constant friction of moving files between f
 ## Workflow
 
 1. Start dragging files (or press the global hotkey).
-2. Shake the mouse left-right while holding the left button - CrispDock appears near your cursor.
+2. While dragging a file, shake the mouse left-right - CrispDock appears near your cursor.
 3. Drop files, folders, images, or links into the shelf.
 4. Drag everything out at once with **Drag all**, or create a **ZIP** first.
 5. CrispDock closes and cleans up its temporary files.
@@ -73,7 +75,8 @@ CrispDock is built for the small but constant friction of moving files between f
 | Action | Input |
 |---|---|
 | Open shelf (hotkey) | `Ctrl + Shift + D` (default, configurable) |
-| Open shelf (shake) | Hold left mouse button and shake left-right while dragging |
+| Open shelf (shake) | While dragging a file, shake the mouse left-right |
+| Move shelf window | Drag the header |
 | Open shelf (tray) | Tray icon menu -> *Shelf öffnen* / double-click tray icon |
 | Add items | Drop files, folders, images, text, or URLs onto the shelf |
 | Paste items | `Ctrl + V` |

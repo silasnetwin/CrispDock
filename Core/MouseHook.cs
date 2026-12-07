@@ -42,9 +42,30 @@ public sealed class MouseHook : IDisposable
     [DllImport("kernel32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
     private static extern IntPtr GetModuleHandle(string? lpModuleName);
 
+    [StructLayout(LayoutKind.Sequential)]
+    private struct CURSORINFO
+    {
+        public int cbSize;
+        public int flags;
+        public IntPtr hCursor;
+        public POINT ptScreenPos;
+    }
+
+    [DllImport("user32.dll")]
+    private static extern bool GetCursorInfo(ref CURSORINFO pci);
+
+    [DllImport("user32.dll")]
+    private static extern IntPtr LoadCursor(IntPtr hInstance, int lpCursorName);
+
+    private const int IDC_ARROW = 32512;
+    private const int IDC_IBEAM = 32513;
+    private const int CURSOR_SHOWING = 0x00000001;
+
     private readonly LowLevelMouseProc _proc;
     private IntPtr _hookId = IntPtr.Zero;
     private SynchronizationContext? _syncContext;
+    private static readonly IntPtr ArrowCursorHandle = LoadCursor(IntPtr.Zero, IDC_ARROW);
+    private static readonly IntPtr IBeamCursorHandle = LoadCursor(IntPtr.Zero, IDC_IBEAM);
 
     // Shake tracking
     private bool _leftDown;
@@ -147,6 +168,24 @@ public sealed class MouseHook : IDisposable
         return CallNextHookEx(_hookId, nCode, wParam, lParam);
     }
 
+    private static bool IsFileDragCursorActive()
+    {
+        var ci = new CURSORINFO { cbSize = Marshal.SizeOf<CURSORINFO>() };
+        if (!GetCursorInfo(ref ci))
+            return false;
+
+        // If cursor is not showing, don't treat as file drag.
+        if ((ci.flags & CURSOR_SHOWING) == 0)
+            return false;
+
+        // Normal pointer / text selection cursors indicate regular click-drag (e.g. desktop lasso),
+        // not a file drag operation. File drags use Explorer's custom drag cursor.
+        if (ci.hCursor == ArrowCursorHandle || ci.hCursor == IBeamCursorHandle)
+            return false;
+
+        return true;
+    }
+
     private void TrackMove(int x, int y)
     {
         long now = Environment.TickCount64;
@@ -180,6 +219,10 @@ public sealed class MouseHook : IDisposable
 
             if (_directionChanges >= _requiredChanges)
             {
+                // Only open when shaking during an actual file drag (not a plain mouse click/drag).
+                if (!IsFileDragCursorActive())
+                    return;
+
                 _triggeredThisDrag = true;
                 var handler = ShakeDetected;
                 if (handler != null)
