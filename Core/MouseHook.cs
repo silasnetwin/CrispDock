@@ -57,6 +57,9 @@ public sealed class MouseHook : IDisposable
     [DllImport("user32.dll")]
     private static extern IntPtr LoadCursor(IntPtr hInstance, int lpCursorName);
 
+    [DllImport("user32.dll", CharSet = CharSet.Unicode)]
+    private static extern IntPtr FindWindow(string? lpClassName, string? lpWindowName);
+
     private const int IDC_ARROW = 32512;
     private const int IDC_IBEAM = 32513;
     private const int CURSOR_SHOWING = 0x00000001;
@@ -168,21 +171,21 @@ public sealed class MouseHook : IDisposable
         return CallNextHookEx(_hookId, nCode, wParam, lParam);
     }
 
-    private static bool IsFileDragCursorActive()
+    private static bool IsFileDragActive()
     {
+        // During a real shell/OLE file drag, Windows creates a drag-image window.
+        // This catches Explorer file drags even when the cursor handle is the standard arrow.
+        if (FindWindow("SysDragImage", null) != IntPtr.Zero)
+            return true;
+
+        // Fallback: if cursor is not the normal arrow/ibeam, treat as drag gesture.
         var ci = new CURSORINFO { cbSize = Marshal.SizeOf<CURSORINFO>() };
         if (!GetCursorInfo(ref ci))
             return false;
-
-        // If cursor is not showing, don't treat as file drag.
         if ((ci.flags & CURSOR_SHOWING) == 0)
             return false;
-
-        // Normal pointer / text selection cursors indicate regular click-drag (e.g. desktop lasso),
-        // not a file drag operation. File drags use Explorer's custom drag cursor.
         if (ci.hCursor == ArrowCursorHandle || ci.hCursor == IBeamCursorHandle)
             return false;
-
         return true;
     }
 
@@ -220,7 +223,7 @@ public sealed class MouseHook : IDisposable
             if (_directionChanges >= _requiredChanges)
             {
                 // Only open when shaking during an actual file drag (not a plain mouse click/drag).
-                if (!IsFileDragCursorActive())
+                if (!IsFileDragActive())
                     return;
 
                 _triggeredThisDrag = true;
