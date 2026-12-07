@@ -30,10 +30,12 @@ public static class SettingsStore
                         settings.HotkeyDisplay = "Ctrl + Shift + D";
                     if (settings.HotkeyKey > 0xFF)
                         settings.HotkeyKey = 0x44; // D
-                    if (!string.Equals(settings.Theme, "Light", StringComparison.OrdinalIgnoreCase))
-                        settings.Theme = "Dark";
-                    else
+                    if (string.Equals(settings.Theme, "Light", StringComparison.OrdinalIgnoreCase))
                         settings.Theme = "Light";
+                    else if (string.Equals(settings.Theme, "System", StringComparison.OrdinalIgnoreCase))
+                        settings.Theme = "System";
+                    else
+                        settings.Theme = "Dark";
                     return settings;
                 }
             }

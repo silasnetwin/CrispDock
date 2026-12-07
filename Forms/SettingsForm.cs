@@ -1,4 +1,5 @@
 using System.Diagnostics;
+using System.Drawing.Drawing2D;
 using System.Runtime.InteropServices;
 using CrispDock.Settings;
 using Microsoft.Win32;
@@ -7,6 +8,18 @@ namespace CrispDock.Forms;
 
 public sealed class SettingsForm : Form
 {
+    private const int DWMWA_WINDOW_CORNER_PREFERENCE = 33;
+    private const int DWMWCP_ROUND = 2;
+    private const int WM_NCLBUTTONDOWN = 0xA1;
+    private const int HTCAPTION = 0x2;
+
+    [DllImport("dwmapi.dll")]
+    private static extern int DwmSetWindowAttribute(IntPtr hwnd, int attr, ref int attrValue, int attrSize);
+    [DllImport("user32.dll")]
+    private static extern bool ReleaseCapture();
+    [DllImport("user32.dll")]
+    private static extern IntPtr SendMessage(IntPtr hWnd, int Msg, IntPtr wParam, IntPtr lParam);
+
     private readonly AppSettings _settings;
     private readonly Action<AppSettings> _apply;
 
@@ -23,9 +36,34 @@ public sealed class SettingsForm : Form
     private readonly Button _saveBtn;
     private readonly Button _cancelBtn;
 
+    private readonly Panel _header;
+    private readonly Panel _closeBtn;
+    private bool _closeHover;
+
     private uint _capturedModifiers;
     private uint _capturedKey;
     private string _capturedDisplay;
+
+    // Theme
+    private enum UiThemeMode { Dark, Light }
+    private UiThemeMode _uiTheme = UiThemeMode.Dark;
+    private bool IsLight => _uiTheme == UiThemeMode.Light;
+
+    private Color Bg => IsLight ? Color.FromArgb(245, 245, 247) : Color.FromArgb(20, 24, 32);
+    private Color Border => IsLight ? Color.FromArgb(210, 210, 215) : Color.FromArgb(42, 52, 71);
+    private Color Text1 => IsLight ? Color.FromArgb(29, 29, 31) : Color.FromArgb(242, 246, 252);
+    private Color Text2 => IsLight ? Color.FromArgb(110, 110, 115) : Color.FromArgb(148, 160, 180);
+    private Color Text3 => IsLight ? Color.FromArgb(60, 60, 67) : Color.FromArgb(210, 210, 210);
+    private Color Accent => IsLight ? Color.FromArgb(0, 122, 255) : Color.FromArgb(0, 229, 255);
+    private Color InputBg => IsLight ? Color.White : Color.FromArgb(34, 42, 56);
+    private Color InputFg => IsLight ? Color.FromArgb(29, 29, 31) : Color.FromArgb(243, 243, 243);
+    private Color BtnBg => IsLight ? Color.White : Color.FromArgb(34, 42, 56);
+    private Color BtnFg => IsLight ? Color.FromArgb(29, 29, 31) : Color.FromArgb(230, 230, 230);
+    private Color BtnBorder => IsLight ? Color.FromArgb(210, 210, 215) : Color.FromArgb(60, 74, 96);
+    private Color HeaderSep => IsLight ? Color.FromArgb(220, 220, 225) : Color.FromArgb(36, 46, 62);
+    private Color CloseHoverBg => IsLight ? Color.FromArgb(255, 232, 232) : Color.FromArgb(52, 40, 46);
+    private Color CloseHoverFg => IsLight ? Color.FromArgb(255, 69, 58) : Color.FromArgb(255, 120, 130);
+    private Color CloseFg => IsLight ? Color.FromArgb(130, 130, 135) : Color.FromArgb(150, 160, 175);
 
     public SettingsForm(AppSettings settings, Action<AppSettings> apply)
     {
@@ -34,41 +72,72 @@ public sealed class SettingsForm : Form
         _capturedModifiers = settings.HotkeyModifiers;
         _capturedKey = settings.HotkeyKey;
         _capturedDisplay = settings.HotkeyDisplay;
+        _uiTheme = ResolveTheme(settings.Theme);
 
-        Text = "CrispDock – Einstellungen";
-        FormBorderStyle = FormBorderStyle.FixedDialog;
+        Text = "CrispDock - Einstellungen";
+        FormBorderStyle = FormBorderStyle.None;
         MaximizeBox = false;
         MinimizeBox = false;
         StartPosition = FormStartPosition.CenterScreen;
         ShowInTaskbar = false;
         AutoScaleMode = AutoScaleMode.Dpi;
-        ClientSize = new Size(470, 492);
-        BackColor = Color.FromArgb(28, 28, 28);
-        ForeColor = Color.FromArgb(243, 243, 243);
+        ClientSize = new Size(500, 520);
+        BackColor = Bg;
+        ForeColor = Text1;
         Font = new Font("Segoe UI", 9.5f, FontStyle.Regular);
         KeyPreview = true;
+        DoubleBuffered = true;
+        Padding = new Padding(1);
+
+        _header = new Panel
+        {
+            Dock = DockStyle.Top,
+            Height = 52,
+            BackColor = Bg
+        };
+        _header.Paint += Header_Paint;
+        _header.MouseDown += Header_MouseDown;
 
         var title = new Label
         {
-            Text = "Einstellungen",
-            Font = new Font("Segoe UI Semibold", 16f, FontStyle.Bold),
-            ForeColor = Color.FromArgb(243, 243, 243),
+            Text = "CrispDock",
+            Font = new Font("Segoe UI Semibold", 12.5f, FontStyle.Bold),
+            ForeColor = Text1,
             AutoSize = true,
-            Location = new Point(20, 18)
+            Location = new Point(18, 14),
+            BackColor = Color.Transparent
         };
+        title.MouseDown += Header_MouseDown;
 
         var subtitle = new Label
         {
-            Text = "CrispDock läuft im Hintergrund und reagiert auf Schütteln oder Hotkey.",
-            Font = new Font("Segoe UI", 9f),
-            ForeColor = Color.FromArgb(150, 150, 150),
-            AutoSize = false,
-            Size = new Size(420, 20),
-            Location = new Point(22, 52)
+            Text = "Einstellungen",
+            Font = new Font("Segoe UI", 9.5f, FontStyle.Regular),
+            ForeColor = Text2,
+            AutoSize = true,
+            Location = new Point(104, 17),
+            BackColor = Color.Transparent
         };
+        subtitle.MouseDown += Header_MouseDown;
+
+        _closeBtn = new Panel
+        {
+            Size = new Size(40, 32),
+            Location = new Point(ClientSize.Width - 46, 10),
+            BackColor = Color.Transparent,
+            Anchor = AnchorStyles.Top | AnchorStyles.Right
+        };
+        _closeBtn.Paint += CloseBtn_Paint;
+        _closeBtn.MouseEnter += (_, _) => { _closeHover = true; _closeBtn.Invalidate(); };
+        _closeBtn.MouseLeave += (_, _) => { _closeHover = false; _closeBtn.Invalidate(); };
+        _closeBtn.Click += (_, _) => Close();
+
+        _header.Controls.Add(title);
+        _header.Controls.Add(subtitle);
+        _header.Controls.Add(_closeBtn);
 
         // Shake section
-        _shakeEnabled = MakeCheckBox("Shake-to-Open aktivieren (Maus schütteln beim Ziehen)", new Point(22, 90));
+        _shakeEnabled = MakeCheckBox("Shake-to-Open aktivieren (Maus schütteln beim Ziehen)", new Point(24, 74));
         _shakeEnabled.Checked = settings.ShakeToOpenEnabled;
         _shakeEnabled.CheckedChanged += (_, _) => UpdateSensitivityEnabled();
 
@@ -76,53 +145,57 @@ public sealed class SettingsForm : Form
         {
             Text = "Empfindlichkeit:",
             AutoSize = true,
-            Location = new Point(42, 126),
-            ForeColor = Color.FromArgb(210, 210, 210)
+            Location = new Point(44, 110),
+            ForeColor = Text3,
+            BackColor = Color.Transparent
         };
 
         var sensLow = new Label
         {
             Text = "Leicht",
             AutoSize = true,
-            Location = new Point(42, 176),
-            ForeColor = Color.FromArgb(130, 130, 130),
-            Font = new Font("Segoe UI", 8.25f)
+            Location = new Point(44, 160),
+            ForeColor = Text2,
+            Font = new Font("Segoe UI", 8.25f),
+            BackColor = Color.Transparent
         };
 
         var sensHigh = new Label
         {
             Text = "Fest",
             AutoSize = true,
-            Location = new Point(390, 176),
-            ForeColor = Color.FromArgb(130, 130, 130),
-            Font = new Font("Segoe UI", 8.25f)
+            Location = new Point(418, 160),
+            ForeColor = Text2,
+            Font = new Font("Segoe UI", 8.25f),
+            BackColor = Color.Transparent
         };
 
         _sensitivity = new TrackBar
         {
-            Location = new Point(140, 118),
-            Size = new Size(250, 45),
+            Location = new Point(150, 102),
+            Size = new Size(260, 45),
             Minimum = 0,
             Maximum = 100,
             TickFrequency = 10,
             SmallChange = 5,
             LargeChange = 10,
             Value = Math.Clamp(settings.ShakeSensitivity, 0, 100),
-            BackColor = Color.FromArgb(28, 28, 28)
+            BackColor = Bg
         };
 
         _sensitivityValue = new Label
         {
             Text = _sensitivity.Value.ToString(),
             AutoSize = true,
-            Location = new Point(398, 126),
-            ForeColor = Color.FromArgb(0, 190, 210),
-            Font = new Font("Segoe UI Semibold", 9f, FontStyle.Bold)
+            Location = new Point(422, 110),
+            ForeColor = Accent,
+            Font = new Font("Segoe UI Semibold", 9f, FontStyle.Bold),
+            BackColor = Color.Transparent
         };
         _sensitivity.ValueChanged += (_, _) => _sensitivityValue.Text = _sensitivity.Value.ToString();
 
         // Hotkey section
-        _hotkeyEnabled = MakeCheckBox("Globalen Hotkey aktivieren", new Point(22, 210));
+        _hotkeyEnabled = MakeCheckBox("Globalen Hotkey aktivieren", new Point(24, 194));
         _hotkeyEnabled.Checked = settings.HotkeyEnabled;
         _hotkeyEnabled.CheckedChanged += (_, _) => UpdateHotkeyEnabled();
 
@@ -130,17 +203,18 @@ public sealed class SettingsForm : Form
         {
             Text = "Hotkey:",
             AutoSize = true,
-            Location = new Point(42, 244),
-            ForeColor = Color.FromArgb(210, 210, 210)
+            Location = new Point(44, 228),
+            ForeColor = Text3,
+            BackColor = Color.Transparent
         };
 
         _hotkeyBox = new TextBox
         {
-            Location = new Point(110, 240),
-            Size = new Size(220, 28),
+            Location = new Point(112, 224),
+            Size = new Size(230, 28),
             ReadOnly = true,
-            BackColor = Color.FromArgb(40, 40, 40),
-            ForeColor = Color.FromArgb(243, 243, 243),
+            BackColor = InputBg,
+            ForeColor = InputFg,
             BorderStyle = BorderStyle.FixedSingle,
             Text = settings.HotkeyDisplay
         };
@@ -149,13 +223,13 @@ public sealed class SettingsForm : Form
         _clearHotkeyBtn = new Button
         {
             Text = "Zurücksetzen",
-            Location = new Point(340, 238),
-            Size = new Size(100, 30),
+            Location = new Point(352, 222),
+            Size = new Size(110, 30),
             FlatStyle = FlatStyle.Flat,
-            BackColor = Color.FromArgb(45, 45, 45),
-            ForeColor = Color.FromArgb(230, 230, 230)
+            BackColor = BtnBg,
+            ForeColor = BtnFg
         };
-        _clearHotkeyBtn.FlatAppearance.BorderColor = Color.FromArgb(70, 70, 70);
+        _clearHotkeyBtn.FlatAppearance.BorderColor = BtnBorder;
         _clearHotkeyBtn.Click += (_, _) =>
         {
             _capturedModifiers = 0x0002 | 0x0004; // Ctrl+Shift
@@ -165,47 +239,48 @@ public sealed class SettingsForm : Form
         };
 
         // Other options
-        _autoClose = MakeCheckBox("Shelf nach Drag-Out automatisch schließen", new Point(22, 286));
+        _autoClose = MakeCheckBox("Shelf nach Drag-Out automatisch schließen", new Point(24, 270));
         _autoClose.Checked = settings.AutoCloseAfterDragOut;
 
-        _autoStart = MakeCheckBox("Mit Windows starten (Autostart)", new Point(22, 318));
+        _autoStart = MakeCheckBox("Mit Windows starten (Autostart)", new Point(24, 302));
         _autoStart.Checked = settings.AutoStartEnabled;
 
-        _autoUpdate = MakeCheckBox("Automatisch nach Updates suchen", new Point(22, 350));
+        _autoUpdate = MakeCheckBox("Automatisch nach Updates suchen", new Point(24, 334));
         _autoUpdate.Checked = settings.AutoUpdateEnabled;
 
         var themeLabel = new Label
         {
             Text = "Darstellung:",
             AutoSize = true,
-            Location = new Point(22, 386),
-            ForeColor = Color.FromArgb(210, 210, 210)
+            Location = new Point(24, 374),
+            ForeColor = Text3,
+            BackColor = Color.Transparent
         };
 
         _themeCombo = new ComboBox
         {
-            Location = new Point(110, 382),
-            Size = new Size(160, 28),
+            Location = new Point(112, 370),
+            Size = new Size(170, 28),
             DropDownStyle = ComboBoxStyle.DropDownList,
-            BackColor = Color.FromArgb(40, 40, 40),
-            ForeColor = Color.FromArgb(243, 243, 243),
+            BackColor = InputBg,
+            ForeColor = InputFg,
             FlatStyle = FlatStyle.Flat
         };
         _themeCombo.Items.Add("Dunkel");
         _themeCombo.Items.Add("Hell");
-        _themeCombo.SelectedIndex = string.Equals(settings.Theme, "Light", StringComparison.OrdinalIgnoreCase) ? 1 : 0;
-        _themeCombo.SelectedIndexChanged += (_, _) => ApplyTheme(_themeCombo.SelectedIndex == 1);
+        _themeCombo.Items.Add("System");
+        _themeCombo.SelectedIndex = ThemeToIndex(settings.Theme);
+        _themeCombo.SelectedIndexChanged += (_, _) => ApplyTheme(ResolveTheme(IndexToTheme(_themeCombo.SelectedIndex)));
 
         // Buttons
         _saveBtn = new Button
         {
             Text = "Speichern",
-            Location = new Point(250, 434),
-            Size = new Size(100, 34),
+            Location = new Point(278, 450),
+            Size = new Size(100, 36),
             FlatStyle = FlatStyle.Flat,
-            BackColor = Color.FromArgb(0, 120, 170),
-            ForeColor = Color.White,
-            DialogResult = DialogResult.None
+            BackColor = Accent,
+            ForeColor = Color.White
         };
         _saveBtn.FlatAppearance.BorderSize = 0;
         _saveBtn.Click += SaveBtn_Click;
@@ -213,17 +288,16 @@ public sealed class SettingsForm : Form
         _cancelBtn = new Button
         {
             Text = "Abbrechen",
-            Location = new Point(358, 434),
-            Size = new Size(90, 34),
+            Location = new Point(386, 450),
+            Size = new Size(90, 36),
             FlatStyle = FlatStyle.Flat,
-            BackColor = Color.FromArgb(45, 45, 45),
-            ForeColor = Color.FromArgb(230, 230, 230),
-            DialogResult = DialogResult.Cancel
+            BackColor = BtnBg,
+            ForeColor = BtnFg
         };
-        _cancelBtn.FlatAppearance.BorderColor = Color.FromArgb(70, 70, 70);
+        _cancelBtn.FlatAppearance.BorderColor = BtnBorder;
+        _cancelBtn.Click += (_, _) => Close();
 
-        Controls.Add(title);
-        Controls.Add(subtitle);
+        Controls.Add(_header);
         Controls.Add(_shakeEnabled);
         Controls.Add(sensLabel);
         Controls.Add(_sensitivity);
@@ -247,8 +321,100 @@ public sealed class SettingsForm : Form
 
         UpdateSensitivityEnabled();
         UpdateHotkeyEnabled();
-        ApplyTheme(_themeCombo.SelectedIndex == 1);
+        ApplyTheme(_uiTheme);
     }
+
+    protected override void OnHandleCreated(EventArgs e)
+    {
+        base.OnHandleCreated(e);
+        try
+        {
+            int pref = DWMWCP_ROUND;
+            DwmSetWindowAttribute(Handle, DWMWA_WINDOW_CORNER_PREFERENCE, ref pref, sizeof(int));
+        }
+        catch { }
+    }
+
+    protected override void OnPaint(PaintEventArgs e)
+    {
+        base.OnPaint(e);
+        using var pen = new Pen(Border);
+        e.Graphics.DrawRectangle(pen, 0, 0, ClientSize.Width - 1, ClientSize.Height - 1);
+    }
+
+    private void Header_Paint(object? sender, PaintEventArgs e)
+    {
+        e.Graphics.Clear(Bg);
+        using var pen = new Pen(HeaderSep);
+        e.Graphics.DrawLine(pen, 0, _header.Height - 1, _header.Width, _header.Height - 1);
+    }
+
+    private void Header_MouseDown(object? sender, MouseEventArgs e)
+    {
+        if (e.Button != MouseButtons.Left) return;
+        ReleaseCapture();
+        SendMessage(Handle, WM_NCLBUTTONDOWN, (IntPtr)HTCAPTION, IntPtr.Zero);
+    }
+
+    private void CloseBtn_Paint(object? sender, PaintEventArgs e)
+    {
+        var g = e.Graphics;
+        g.SmoothingMode = SmoothingMode.AntiAlias;
+        var rect = _closeBtn.ClientRectangle;
+        var bg = _closeHover ? CloseHoverBg : Color.Transparent;
+        using (var b = new SolidBrush(bg))
+            g.FillRectangle(b, rect);
+
+        var c = _closeHover ? CloseHoverFg : CloseFg;
+        using var pen = new Pen(c, 1.6f);
+        int pad = 13;
+        g.DrawLine(pen, pad, pad, rect.Width - pad, rect.Height - pad);
+        g.DrawLine(pen, rect.Width - pad, pad, pad, rect.Height - pad);
+    }
+
+    protected override bool ProcessCmdKey(ref Message msg, Keys keyData)
+    {
+        if (keyData == Keys.Escape)
+        {
+            Close();
+            return true;
+        }
+        return base.ProcessCmdKey(ref msg, keyData);
+    }
+
+    private static UiThemeMode ResolveTheme(string? setting)
+    {
+        if (string.Equals(setting, "Light", StringComparison.OrdinalIgnoreCase)) return UiThemeMode.Light;
+        if (string.Equals(setting, "System", StringComparison.OrdinalIgnoreCase))
+            return IsWindowsLightMode() ? UiThemeMode.Light : UiThemeMode.Dark;
+        return UiThemeMode.Dark;
+    }
+
+    private static bool IsWindowsLightMode()
+    {
+        try
+        {
+            using var key = Registry.CurrentUser.OpenSubKey(@"Software\Microsoft\Windows\CurrentVersion\Themes\Personalize");
+            var value = key?.GetValue("AppsUseLightTheme");
+            if (value is int i) return i != 0;
+        }
+        catch { }
+        return false;
+    }
+
+    private static int ThemeToIndex(string? theme)
+    {
+        if (string.Equals(theme, "Light", StringComparison.OrdinalIgnoreCase)) return 1;
+        if (string.Equals(theme, "System", StringComparison.OrdinalIgnoreCase)) return 2;
+        return 0;
+    }
+
+    private static string IndexToTheme(int index) => index switch
+    {
+        1 => "Light",
+        2 => "System",
+        _ => "Dark"
+    };
 
     private static CheckBox MakeCheckBox(string text, Point location)
     {
@@ -257,7 +423,6 @@ public sealed class SettingsForm : Form
             Text = text,
             AutoSize = true,
             Location = location,
-            ForeColor = Color.FromArgb(230, 230, 230),
             BackColor = Color.Transparent
         };
     }
@@ -276,69 +441,73 @@ public sealed class SettingsForm : Form
         _clearHotkeyBtn.Enabled = enabled;
     }
 
-    private void ApplyTheme(bool light)
+    private void ApplyTheme(UiThemeMode mode)
     {
-        // Apple-inspired light/dark palettes
-        var bg = light ? Color.FromArgb(245, 245, 247) : Color.FromArgb(28, 28, 28);
-        var fg = light ? Color.FromArgb(29, 29, 31) : Color.FromArgb(243, 243, 243);
-        var fg2 = light ? Color.FromArgb(110, 110, 115) : Color.FromArgb(150, 150, 150);
-        var fg3 = light ? Color.FromArgb(60, 60, 67) : Color.FromArgb(210, 210, 210);
-        var inputBg = light ? Color.White : Color.FromArgb(40, 40, 40);
-        var inputFg = light ? Color.FromArgb(29, 29, 31) : Color.FromArgb(243, 243, 243);
-        var btnBg = light ? Color.White : Color.FromArgb(45, 45, 45);
-        var btnFg = light ? Color.FromArgb(29, 29, 31) : Color.FromArgb(230, 230, 230);
-        var btnBorder = light ? Color.FromArgb(210, 210, 215) : Color.FromArgb(70, 70, 70);
-        var accent = light ? Color.FromArgb(0, 122, 255) : Color.FromArgb(0, 190, 210);
-
-        BackColor = bg;
-        ForeColor = fg;
+        _uiTheme = mode;
+        BackColor = Bg;
+        ForeColor = Text1;
+        _header.BackColor = Bg;
+        _header.Invalidate();
 
         foreach (Control c in Controls)
-        {
-            switch (c)
-            {
-                case Button b when b == _saveBtn:
-                    b.BackColor = light ? Color.FromArgb(0, 122, 255) : Color.FromArgb(0, 120, 170);
-                    b.ForeColor = Color.White;
-                    b.FlatAppearance.BorderSize = 0;
-                    break;
-                case Button b:
-                    b.BackColor = btnBg;
-                    b.ForeColor = btnFg;
-                    b.FlatAppearance.BorderColor = btnBorder;
-                    break;
-                case TextBox tb:
-                    tb.BackColor = inputBg;
-                    tb.ForeColor = inputFg;
-                    break;
-                case ComboBox cb:
-                    cb.BackColor = inputBg;
-                    cb.ForeColor = inputFg;
-                    break;
-                case CheckBox cb:
-                    cb.ForeColor = light ? Color.FromArgb(29, 29, 31) : Color.FromArgb(230, 230, 230);
-                    cb.BackColor = Color.Transparent;
-                    break;
-                case TrackBar tb:
-                    tb.BackColor = bg;
-                    break;
-                case Label lbl:
-                    // Heuristic by font/size/name context
-                    if (lbl.Font.Size >= 15f)
-                        lbl.ForeColor = fg;
-                    else if (lbl.Font.Size <= 8.5f)
-                        lbl.ForeColor = fg2;
-                    else if (lbl.Text == "Empfindlichkeit:" || lbl.Text == "Hotkey:" || lbl.Text == "Darstellung:")
-                        lbl.ForeColor = fg3;
-                    else if (lbl == _sensitivityValue)
-                        lbl.ForeColor = accent;
-                    else
-                        lbl.ForeColor = fg2;
-                    break;
-            }
-        }
+            StyleControl(c);
 
-        _sensitivityValue.ForeColor = accent;
+        // make sure trackbar bg matches
+        _sensitivity.BackColor = Bg;
+        _sensitivityValue.ForeColor = Accent;
+        Invalidate();
+    }
+
+    private void StyleControl(Control c)
+    {
+        switch (c)
+        {
+            case Button b when ReferenceEquals(b, _saveBtn):
+                b.BackColor = Accent;
+                b.ForeColor = Color.White;
+                b.FlatAppearance.BorderSize = 0;
+                break;
+            case Button b:
+                b.BackColor = BtnBg;
+                b.ForeColor = BtnFg;
+                b.FlatAppearance.BorderColor = BtnBorder;
+                break;
+            case TextBox tb:
+                tb.BackColor = InputBg;
+                tb.ForeColor = InputFg;
+                break;
+            case ComboBox cb:
+                cb.BackColor = InputBg;
+                cb.ForeColor = InputFg;
+                break;
+            case CheckBox cb:
+                cb.ForeColor = Text1;
+                cb.BackColor = Color.Transparent;
+                break;
+            case TrackBar tb:
+                tb.BackColor = Bg;
+                break;
+            case Panel p when ReferenceEquals(p, _closeBtn):
+                p.BackColor = Color.Transparent;
+                break;
+            case Panel p:
+                p.BackColor = Bg;
+                foreach (Control child in p.Controls) StyleControl(child);
+                break;
+            case Label lbl:
+                if (lbl.Font.Size >= 12f)
+                    lbl.ForeColor = Text1;
+                else if (lbl.Font.Size <= 8.5f)
+                    lbl.ForeColor = Text2;
+                else if (lbl.Text is "Empfindlichkeit:" or "Hotkey:" or "Darstellung:" or "Einstellungen")
+                    lbl.ForeColor = lbl.Text == "Einstellungen" ? Text2 : Text3;
+                else if (ReferenceEquals(lbl, _sensitivityValue))
+                    lbl.ForeColor = Accent;
+                else
+                    lbl.ForeColor = Text2;
+                lbl.BackColor = Color.Transparent;
+                break;
+        }
     }
 
     private void HotkeyBox_KeyDown(object? sender, KeyEventArgs e)
@@ -346,12 +515,8 @@ public sealed class SettingsForm : Form
         e.SuppressKeyPress = true;
         e.Handled = true;
 
-        // Ignore modifier-only keys
-        if (e.KeyCode == Keys.ControlKey || e.KeyCode == Keys.ShiftKey ||
-            e.KeyCode == Keys.Menu || e.KeyCode == Keys.LWin || e.KeyCode == Keys.RWin)
-        {
+        if (e.KeyCode is Keys.ControlKey or Keys.ShiftKey or Keys.Menu or Keys.LWin or Keys.RWin)
             return;
-        }
 
         uint mods = 0;
         var parts = new List<string>();
@@ -359,7 +524,6 @@ public sealed class SettingsForm : Form
         if (e.Shift) { mods |= 0x0004; parts.Add("Shift"); }
         if (e.Alt) { mods |= 0x0001; parts.Add("Alt"); }
 
-        // Require at least one modifier to avoid stealing normal keys
         if (mods == 0)
         {
             _hotkeyBox.Text = "Bitte mindestens Strg/Alt/Shift verwenden";
@@ -448,7 +612,7 @@ public sealed class SettingsForm : Form
         _settings.HotkeyModifiers = _capturedModifiers;
         _settings.HotkeyKey = _capturedKey;
         _settings.HotkeyDisplay = string.IsNullOrWhiteSpace(_capturedDisplay) ? _settings.HotkeyDisplay : _capturedDisplay;
-        _settings.Theme = _themeCombo.SelectedIndex == 1 ? "Light" : "Dark";
+        _settings.Theme = IndexToTheme(_themeCombo.SelectedIndex);
 
         try
         {

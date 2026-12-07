@@ -36,6 +36,26 @@ public sealed class ShelfForm : Form
     private static UiThemeMode _uiTheme = UiThemeMode.Dark;
     private static bool IsLight => _uiTheme == UiThemeMode.Light;
 
+    private static UiThemeMode ResolveTheme(string? setting)
+    {
+        if (string.Equals(setting, "Light", StringComparison.OrdinalIgnoreCase)) return UiThemeMode.Light;
+        if (string.Equals(setting, "System", StringComparison.OrdinalIgnoreCase))
+            return IsWindowsLightMode() ? UiThemeMode.Light : UiThemeMode.Dark;
+        return UiThemeMode.Dark;
+    }
+
+    private static bool IsWindowsLightMode()
+    {
+        try
+        {
+            using var key = Microsoft.Win32.Registry.CurrentUser.OpenSubKey(@"Software\Microsoft\Windows\CurrentVersion\Themes\Personalize");
+            var value = key?.GetValue("AppsUseLightTheme");
+            if (value is int i) return i != 0;
+        }
+        catch { }
+        return false;
+    }
+
     private static Color Bg => IsLight ? Color.FromArgb(245, 245, 247) : Color.FromArgb(20, 24, 32);
     private static Color Border => IsLight ? Color.FromArgb(210, 210, 215) : Color.FromArgb(42, 52, 71);
     private static Color CardBg => IsLight ? Color.White : Color.FromArgb(30, 37, 50);
@@ -125,7 +145,7 @@ public sealed class ShelfForm : Form
     public ShelfForm(AppSettings settings)
     {
         _settings = settings;
-        _uiTheme = string.Equals(settings.Theme, "Light", StringComparison.OrdinalIgnoreCase) ? UiThemeMode.Light : UiThemeMode.Dark;
+        _uiTheme = ResolveTheme(settings.Theme);
 
         AutoScaleMode = AutoScaleMode.Dpi;
         FormBorderStyle = FormBorderStyle.None;
@@ -431,7 +451,7 @@ public sealed class ShelfForm : Form
     public void ApplySettings(AppSettings settings)
     {
         _settings = settings;
-        _uiTheme = string.Equals(settings.Theme, "Light", StringComparison.OrdinalIgnoreCase) ? UiThemeMode.Light : UiThemeMode.Dark;
+        _uiTheme = ResolveTheme(settings.Theme);
         BackColor = Bg;
         _header.BackColor = Bg;
         _contentHost.BackColor = Bg;
