@@ -84,7 +84,7 @@ public sealed class SettingsForm : Form
         StartPosition = FormStartPosition.CenterScreen;
         ShowInTaskbar = false;
         AutoScaleMode = AutoScaleMode.Dpi;
-        ClientSize = new Size(560, 540);
+        ClientSize = new Size(560, 570);
         BackColor = Bg;
         ForeColor = Text1;
         Font = new Font("Segoe UI", 9.5f, FontStyle.Regular);
@@ -123,8 +123,8 @@ public sealed class SettingsForm : Form
 
         _closeBtn = new CloseGlyphButton
         {
-            Size = new Size(34, 28),
-            Location = new Point(ClientSize.Width - 46, 14),
+            Size = new Size(30, 30),
+            Location = new Point(ClientSize.Width - 44, 14),
             Anchor = AnchorStyles.Top | AnchorStyles.Right
         };
         _closeBtn.Click += (_, _) => Close();
@@ -146,7 +146,7 @@ public sealed class SettingsForm : Form
         _sensitivity = new ModernSlider
         {
             Location = new Point(24, y),
-            Size = new Size(380, 42),
+            Size = new Size(420, 48),
             Min = 0,
             Max = 100,
             Value = Math.Clamp(settings.ShakeSensitivity, 0, 100)
@@ -202,33 +202,12 @@ public sealed class SettingsForm : Form
         y += 64;
 
         // Footer
-        int footerY = 484;
+        int buttonsY = 474;
         int footerH = 36;
-        _versionLabel = MakeLabel($"CrispDock {_versionText}", new Point(24, footerY + 9), Text2, 8.75f);
-        _versionLabel.Anchor = AnchorStyles.Bottom | AnchorStyles.Left;
-
-        _updatesLink = new LinkButtonFlat
-        {
-            Text = "Nach Updates suchen",
-            Location = new Point(142, footerY + 8),
-            AutoSize = true,
-            Anchor = AnchorStyles.Bottom | AnchorStyles.Left
-        };
-        _updatesLink.Click += (_, _) => _onCheckUpdates?.Invoke();
-
-        _uninstallLink = new LinkButtonFlat
-        {
-            Text = "Deinstallieren",
-            Location = new Point(282, footerY + 8),
-            AutoSize = true,
-            Anchor = AnchorStyles.Bottom | AnchorStyles.Left
-        };
-        _uninstallLink.Click += (_, _) => _onUninstall?.Invoke();
-
         _saveBtn = new RoundedButton
         {
             Text = "Speichern",
-            Location = new Point(360, footerY),
+            Location = new Point(360, buttonsY),
             Size = new Size(96, footerH),
             IsPrimary = true,
             Anchor = AnchorStyles.Bottom | AnchorStyles.Right
@@ -238,11 +217,33 @@ public sealed class SettingsForm : Form
         _cancelBtn = new RoundedButton
         {
             Text = "Abbrechen",
-            Location = new Point(464, footerY),
+            Location = new Point(464, buttonsY),
             Size = new Size(92, footerH),
             Anchor = AnchorStyles.Bottom | AnchorStyles.Right
         };
         _cancelBtn.Click += (_, _) => Close();
+
+        int linksY = 526;
+        _versionLabel = MakeLabel($"CrispDock {_versionText}", new Point(24, linksY), Text2, 8.75f);
+        _versionLabel.Anchor = AnchorStyles.Bottom | AnchorStyles.Left;
+
+        _updatesLink = new LinkButtonFlat
+        {
+            Text = "Nach Updates suchen",
+            Location = new Point(142, linksY - 2),
+            AutoSize = true,
+            Anchor = AnchorStyles.Bottom | AnchorStyles.Left
+        };
+        _updatesLink.Click += (_, _) => _onCheckUpdates?.Invoke();
+
+        _uninstallLink = new LinkButtonFlat
+        {
+            Text = "Deinstallieren",
+            Location = new Point(292, linksY - 2),
+            AutoSize = true,
+            Anchor = AnchorStyles.Bottom | AnchorStyles.Left
+        };
+        _uninstallLink.Click += (_, _) => _onUninstall?.Invoke();
 
         Controls.Add(_header);
         Controls.Add(_shakeEnabled);
@@ -286,6 +287,26 @@ public sealed class SettingsForm : Form
         e.Graphics.DrawRectangle(pen, 0, 0, ClientSize.Width - 1, ClientSize.Height - 1);
     }
 
+    protected override void OnResize(EventArgs e)
+    {
+        base.OnResize(e);
+        LayoutControls();
+    }
+
+    protected override void OnLayout(LayoutEventArgs levent)
+    {
+        base.OnLayout(levent);
+        LayoutControls();
+    }
+
+    private void LayoutControls()
+    {
+        if (_closeBtn == null || _header == null) return;
+        _closeBtn.Size = new Size(30, 30);
+        _closeBtn.Location = new Point(ClientSize.Width - 44, 14);
+        _closeBtn.BringToFront();
+    }
+
     private void Header_MouseDown(object? sender, MouseEventArgs e)
     {
         if (e.Button != MouseButtons.Left) return;
@@ -305,7 +326,7 @@ public sealed class SettingsForm : Form
 
     private static string CleanVersion(string? v)
     {
-        if (string.IsNullOrWhiteSpace(v)) return "v1.1.2";
+        if (string.IsNullOrWhiteSpace(v)) return "v1.1.6";
         v = v.Trim();
         int plus = v.IndexOf('+');
         if (plus >= 0) v = v[..plus];
@@ -724,7 +745,7 @@ internal sealed class ModernSlider : Control
     public ModernSlider()
     {
         SetStyle(ControlStyles.SupportsTransparentBackColor | ControlStyles.OptimizedDoubleBuffer | ControlStyles.AllPaintingInWmPaint | ControlStyles.UserPaint | ControlStyles.ResizeRedraw | ControlStyles.Selectable, true);
-        Size = new Size(360, 42);
+        Size = new Size(360, 48);
         BackColor = Color.Transparent;
         Cursor = Cursors.Hand;
         TabStop = true;
@@ -752,7 +773,7 @@ internal sealed class ModernSlider : Control
             int left = 6;
             int rightPad = 54; // room for value pill
             int trackW = Math.Max(40, Width - left - rightPad);
-            int trackY = 10;
+            int trackY = 14;
             return new Rectangle(left, trackY, trackW, 6);
         }
     }
@@ -1182,16 +1203,15 @@ internal sealed class CloseGlyphButton : Control
         g.SmoothingMode = SmoothingMode.AntiAlias;
         g.Clear(Parent?.BackColor ?? (_isLight ? Color.FromArgb(245,245,247) : Color.FromArgb(20,24,32)));
         var rect = new Rectangle(0, 0, Width - 1, Height - 1);
-        Color bg = _hover ? (_isLight ? Color.FromArgb(255, 232, 232) : Color.FromArgb(52, 40, 46)) : Color.Transparent;
-        Color fg = _hover ? (_isLight ? Color.FromArgb(255, 69, 58) : Color.FromArgb(255, 120, 130))
-                          : (_isLight ? Color.FromArgb(130, 130, 135) : Color.FromArgb(150, 160, 175));
+        Color bg = _hover ? Color.FromArgb(239, 68, 68) : Color.Transparent; // #EF4444
+        Color fg = _hover ? Color.White : Color.FromArgb(148, 163, 184);      // #FFFFFF / #94A3B8
         if (bg != Color.Transparent)
         {
-            using var path = ToggleSwitch.Round(rect, 7);
+            using var path = ToggleSwitch.Round(rect, 8);
             using var b = new SolidBrush(bg);
             g.FillPath(b, path);
         }
-        using var pen = new Pen(fg, 1.6f);
+        using var pen = new Pen(fg, 1.6f) { StartCap = System.Drawing.Drawing2D.LineCap.Round, EndCap = System.Drawing.Drawing2D.LineCap.Round };
         int cx = Width / 2;
         int cy = Height / 2;
         int s = 5;
