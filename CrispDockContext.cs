@@ -159,7 +159,12 @@ internal sealed class CrispDockContext : ApplicationContext
             onCheckUpdates: () => _ = CheckForUpdatesAsync(manual: true),
             onUninstall: () => { _settingsForm?.Close(); UninstallApp(); },
             versionText: Application.ProductVersion);
-        _settingsForm.FormClosed += (_, _) => _settingsForm = null;
+        _settingsForm.FormClosed += (_, _) =>
+        {
+            try { _settingsForm?.Dispose(); } catch { }
+            _settingsForm = null;
+            MemoryTrim.ScheduleTrim();
+        };
         _settingsForm.Show();
         _settingsForm.Activate();
     }

@@ -38,9 +38,12 @@ public static class IconHelper
     {
         try
         {
+            int maxSize = large ? 64 : 32;
+
             // For image files, use an actual thumbnail preview as the icon.
-            if (TryGetImageThumbnail(path, large ? 64 : 32, out var thumb))
+            if (TryGetImageThumbnail(path, maxSize, out var thumb))
                 return thumb;
+
             uint flags = SHGFI_ICON | (large ? SHGFI_LARGEICON : SHGFI_SMALLICON);
             uint attrs = 0;
             string target = path;
@@ -62,12 +65,13 @@ public static class IconHelper
 
             var result = SHGetFileInfo(target, attrs, out var shinfo, (uint)Marshal.SizeOf<SHFILEINFO>(), flags);
             if (result == IntPtr.Zero || shinfo.hIcon == IntPtr.Zero)
-                return FallbackIcon(path);
+                return ScaleToMaxSize(FallbackIcon(path), maxSize);
 
             try
             {
                 using var icon = (Icon)Icon.FromHandle(shinfo.hIcon).Clone();
-                return icon.ToBitmap();
+                Bitmap? raw = icon.ToBitmap();
+                return ScaleToMaxSize(raw, maxSize); // ScaleToMaxSize disposes raw
             }
             finally
             {
@@ -76,7 +80,7 @@ public static class IconHelper
         }
         catch
         {
-            return FallbackIcon(path);
+            return ScaleToMaxSize(FallbackIcon(path), large ? 64 : 32);
         }
     }
 
@@ -98,8 +102,9 @@ public static class IconHelper
             using var img = Image.FromStream(fs, useEmbeddedColorManagement: false, validateImageData: false);
             if (img.Width <= 0 || img.Height <= 0) return false;
 
-            int target = Math.Max(16, size);
+            int target = Math.Clamp(size, 16, 64);
             double scale = Math.Min((double)target / img.Width, (double)target / img.Height);
+            if (scale > 1) scale = 1; // never upscale
             int w = Math.Max(1, (int)Math.Round(img.Width * scale));
             int h = Math.Max(1, (int)Math.Round(img.Height * scale));
 
@@ -114,6 +119,7 @@ public static class IconHelper
                 int y = (target - h) / 2;
                 g.DrawImage(img, new Rectangle(x, y, w, h));
             }
+            // source image disposed by using; only the small thumbnail remains
             thumbnail = bmp;
             return true;
         }
@@ -132,7 +138,10 @@ public static class IconHelper
             {
                 using var icon = Icon.ExtractAssociatedIcon(path);
                 if (icon != null)
-                    return icon.ToBitmap();
+                {
+                    Bitmap? bmp = icon.ToBitmap();
+                    return ScaleToMaxSize(bmp, 64); // ScaleToMaxSize disposes bmp
+                }
             }
         }
         catch
@@ -142,10 +151,56 @@ public static class IconHelper
 
         try
         {
-            return SystemIcons.WinLogo.ToBitmap();
+            Bitmap? bmp = SystemIcons.WinLogo.ToBitmap();
+            return ScaleToMaxSize(bmp, 64); // ScaleToMaxSize disposes bmp
         }
         catch
         {
+            return null;
+        }
+    }
+
+    private static Bitmap? ScaleToMaxSize(Bitmap? source, int maxSize)
+    {
+        if (source == null) return null;
+        try
+        {
+            maxSize = Math.Clamp(maxSize, 16, 64);
+            int w = source.Width;
+            int h = source.Height;
+            if (w <= 0 || h <= 0)
+            {
+                source.Dispose();
+                return null;
+            }
+
+            if (w <= maxSize && h <= maxSize)
+            {
+                // Already within bounds (<= 64x64), keep as-is.
+                return source;
+            }
+
+            double scale = Math.Min((double)maxSize / w, (double)maxSize / h);
+            int nw = Math.Max(1, (int)Math.Round(w * scale));
+            int nh = Math.Max(1, (int)Math.Round(h * scale));
+
+            var bmp = new Bitmap(maxSize, maxSize);
+            using (var g = Graphics.FromImage(bmp))
+            {
+                g.Clear(Color.Transparent);
+                g.InterpolationMode = System.Drawing.Drawing2D.InterpolationMode.HighQualityBicubic;
+                g.PixelOffsetMode = System.Drawing.Drawing2D.PixelOffsetMode.HighQuality;
+                g.SmoothingMode = System.Drawing.Drawing2D.SmoothingMode.AntiAlias;
+                int x = (maxSize - nw) / 2;
+                int y = (maxSize - nh) / 2;
+                g.DrawImage(source, new Rectangle(x, y, nw, nh));
+            }
+            source.Dispose();
+            return bmp;
+        }
+        catch
+        {
+            try { source.Dispose(); } catch { }
             return null;
         }
     }

@@ -1091,7 +1091,9 @@ public sealed class ShelfForm : Form
     private void RefreshItemsUi()
     {
         _itemsHost.SuspendLayout();
+        var oldControls = _itemsHost.Controls.Cast<Control>().ToArray();
         _itemsHost.Controls.Clear();
+        foreach (var c in oldControls) c.Dispose();
 
         _contentHeight = 0;
         int y = 2;
@@ -2150,6 +2152,7 @@ public sealed class ShelfForm : Form
             TempFileManager.CleanupFiles(toCleanup);
         }
         RefreshItemsUi();
+        MemoryTrim.ScheduleTrim();
     }
 
     private void CleanupOwnedTempFilesExcept(string? keepPath)
@@ -2171,6 +2174,7 @@ public sealed class ShelfForm : Form
         _dropZoneDragActive = false;
         if (Visible) Hide();
         RefreshItemsUi();
+        MemoryTrim.ScheduleTrim();
     }
 
     private void LayoutBottomControls()
