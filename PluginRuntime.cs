@@ -1,4 +1,4 @@
-using System.Diagnostics;
+﻿using System.Diagnostics;
 using System.Drawing.Imaging;
 using System.Security.Cryptography;
 using System.Text;
@@ -60,9 +60,10 @@ internal static class CrispDockPluginRuntime
     public static List<DockPlugin> Snapshot() { lock (_gate) return _plugins.ToList(); }
     public static bool Has(string id) => Snapshot().Any(p => p.Id.Equals(id, StringComparison.OrdinalIgnoreCase));
 
-    public static bool HasImageConverter => Has("crispdock-webp-convert");
-    public static bool HasPdfMerger => Has("crispdock-pdf-merge");
+    public static bool HasImageConverter => Has("crispdock-webp-convert") || Has("crispdock-image-compressor-pdf");
+    public static bool HasPdfMerger => Has("crispdock-pdf-merge") || Has("crispdock-image-compressor-pdf");
     public static bool HasHashBase64 => Has("crispdock-base64-hash");
+    public static bool HasSmartCompressorPdf => Has("crispdock-image-compressor-pdf");
 
     public static string? ConvertImage(string sourcePath, string targetFormat)
     {
@@ -92,6 +93,66 @@ internal static class CrispDockPluginRuntime
             return outPath;
         }
         catch { return null; }
+    }
+
+    public static string? CompressImageWebOptimized(string sourcePath, int maxDimension = 1920, long jpegQuality = 82L)
+    {
+        try
+        {
+            if (!File.Exists(sourcePath)) return null;
+            var ext = Path.GetExtension(sourcePath).ToLowerInvariant();
+            if (ext is not ".png" and not ".jpg" and not ".jpeg" and not ".bmp") return null;
+
+            using var src = Image.FromFile(sourcePath);
+            int w = src.Width;
+            int h = src.Height;
+            double scale = 1.0;
+            int maxDim = Math.Max(w, h);
+            if (maxDim > maxDimension) scale = (double)maxDimension / maxDim;
+            int tw = Math.Max(1, (int)Math.Round(w * scale));
+            int th = Math.Max(1, (int)Math.Round(h * scale));
+
+            using var bmp = new Bitmap(tw, th);
+            using (var g = Graphics.FromImage(bmp))
+            {
+                g.InterpolationMode = System.Drawing.Drawing2D.InterpolationMode.HighQualityBicubic;
+                g.CompositingQuality = System.Drawing.Drawing2D.CompositingQuality.HighQuality;
+                g.SmoothingMode = System.Drawing.Drawing2D.SmoothingMode.HighQuality;
+                g.PixelOffsetMode = System.Drawing.Drawing2D.PixelOffsetMode.HighQuality;
+                g.Clear(Color.White);
+                g.DrawImage(src, 0, 0, tw, th);
+            }
+
+            var dir = Path.GetDirectoryName(sourcePath) ?? Path.GetTempPath();
+            var baseName = Path.GetFileNameWithoutExtension(sourcePath) + "_web";
+            var outPath = Path.Combine(dir, baseName + ".jpg");
+            int i = 1; while (File.Exists(outPath)) { outPath = Path.Combine(dir, baseName + "_" + i + ".jpg"); i++; }
+
+            var encoder = ImageCodecInfo.GetImageEncoders().FirstOrDefault(c => c.FormatID == ImageFormat.Jpeg.Guid);
+            if (encoder != null)
+            {
+                using var ep = new EncoderParameters(1);
+                ep.Param[0] = new EncoderParameter(System.Drawing.Imaging.Encoder.Quality, jpegQuality);
+                bmp.Save(outPath, encoder, ep);
+            }
+            else
+            {
+                bmp.Save(outPath, ImageFormat.Jpeg);
+            }
+            return outPath;
+        }
+        catch { return null; }
+    }
+
+    public static List<string> CompressImages(IEnumerable<string> paths)
+    {
+        var results = new List<string>();
+        foreach (var p in paths)
+        {
+            var outp = CompressImageWebOptimized(p);
+            if (!string.IsNullOrWhiteSpace(outp)) results.Add(outp);
+        }
+        return results;
     }
 
     public static string? MergeToZip(IEnumerable<string> paths)

@@ -1,4 +1,4 @@
-using System.Diagnostics;
+﻿using System.Diagnostics;
 using System.Drawing.Drawing2D;
 using System.Drawing.Imaging;
 using System.IO.Compression;
@@ -108,6 +108,10 @@ public sealed class ShelfForm : Form
     // Bottom actions
     private readonly Panel _bottomPanel;
     private readonly Panel _dragAllButton;
+    private Panel? _pluginCompressBtn;
+    private Panel? _pluginPdfBtn;
+    private bool _pluginCompressHover;
+    private bool _pluginPdfHover;
     private readonly Panel _zipButton;
     private readonly Panel _clearButton;
 
@@ -284,9 +288,26 @@ public sealed class ShelfForm : Form
         _bottomPanel.Controls.Add(_zipButton);
         _bottomPanel.Controls.Add(_clearButton);
 
+        _pluginCompressBtn = new Panel { Height = 30, Width = 140, BackColor = Color.Transparent, Cursor = Cursors.Hand, Visible = false };
+        _pluginCompressBtn.Paint += (_, e) => DrawPluginActionButton(e.Graphics, _pluginCompressBtn!, "Bilder komprimieren", _pluginCompressHover);
+        _pluginCompressBtn.MouseEnter += (_, _) => { _pluginCompressHover = true; _pluginCompressBtn!.Invalidate(); };
+        _pluginCompressBtn.MouseLeave += (_, _) => { _pluginCompressHover = false; _pluginCompressBtn!.Invalidate(); };
+        _pluginCompressBtn.Click += (_, _) => CompressShelfImages();
+
+        _pluginPdfBtn = new Panel { Height = 30, Width = 120, BackColor = Color.Transparent, Cursor = Cursors.Hand, Visible = false };
+        _pluginPdfBtn.Paint += (_, e) => DrawPluginActionButton(e.Graphics, _pluginPdfBtn!, "PDF zusammenfügen", _pluginPdfHover);
+        _pluginPdfBtn.MouseEnter += (_, _) => { _pluginPdfHover = true; _pluginPdfBtn!.Invalidate(); };
+        _pluginPdfBtn.MouseLeave += (_, _) => { _pluginPdfHover = false; _pluginPdfBtn!.Invalidate(); };
+        _pluginPdfBtn.Click += (_, _) => MergeShelfToPdf();
+
+        _bottomPanel.Controls.Add(_pluginCompressBtn);
+        _bottomPanel.Controls.Add(_pluginPdfBtn);
+
         Controls.Add(_contentHost);
         Controls.Add(_bottomPanel);
         Controls.Add(_header);
+
+        CrispDockPluginRuntime.Changed += () => { try { BeginInvoke(new Action(UpdatePluginQuickActions)); } catch { } };
 
         WireDragDrop(this);
         WireDragDrop(_contentHost);
@@ -294,6 +315,7 @@ public sealed class ShelfForm : Form
         KeyDown += ShelfForm_KeyDown;
         UpdateEmptyState();
         LayoutBottomControls();
+        UpdatePluginQuickActions();
     }
 
     protected override CreateParams CreateParams
@@ -1596,6 +1618,66 @@ public sealed class ShelfForm : Form
     }
 
 
+    private void ShowShelfStatus(string text)
+    {
+        try
+        {
+            _dragAllButton.Text = text;
+            var t = new System.Windows.Forms.Timer { Interval = 1800 };
+            t.Tick += (s, e) => { t.Stop(); t.Dispose(); try { _dragAllButton.Text = "Alle ziehen"; } catch { } };
+            t.Start();
+        }
+        catch { }
+    }
+
+    private void CompressShelfImages()
+    {
+        try
+        {
+            var images = _items.Select(x => x.FullPath)
+                .Where(p => File.Exists(p) && new[] { ".png", ".jpg", ".jpeg", ".bmp" }.Contains(Path.GetExtension(p).ToLowerInvariant()))
+                .ToList();
+            if (images.Count == 0) { ShowShelfStatus("Keine Bilder"); return; }
+            var outs = CrispDockPluginRuntime.CompressImages(images);
+            if (outs.Count > 0)
+            {
+                AddFilesFromPaths(outs.ToArray());
+                ShowShelfStatus($"Komprimiert ({outs.Count}) ✓");
+            }
+            else
+            {
+                ShowShelfStatus("Keine Komprimierung");
+            }
+        }
+        catch (Exception ex)
+        {
+            ShowShelfStatus("Fehler");
+            try { MessageBox.Show(this, ex.Message, "CrispDock", MessageBoxButtons.OK, MessageBoxIcon.Warning); } catch { }
+        }
+    }
+
+    private void MergeShelfToPdf()
+    {
+        try
+        {
+            var images = _items.Select(x => x.FullPath)
+                .Where(p => File.Exists(p) && new[] { ".png", ".jpg", ".jpeg", ".bmp", ".gif", ".webp" }.Contains(Path.GetExtension(p).ToLowerInvariant()))
+                .ToList();
+            if (images.Count == 0) { ShowShelfStatus("Keine Bilder"); return; }
+            var outp = CrispDockPluginRuntime.MergeImagesToPdf(images);
+            if (!string.IsNullOrWhiteSpace(outp))
+            {
+                AddFilesFromPaths(new[] { outp });
+                ShowShelfStatus("PDF erstellt ✓");
+            }
+        }
+        catch (Exception ex)
+        {
+            ShowShelfStatus("Fehler");
+            try { MessageBox.Show(this, ex.Message, "CrispDock", MessageBoxButtons.OK, MessageBoxIcon.Warning); } catch { }
+        }
+    }
+
     private void ShowItemContextMenu(ShelfItem item, Point screenPoint)
     {
         var menu = new ContextMenuStrip();
@@ -1627,44 +1709,62 @@ public sealed class ShelfForm : Form
         menu.Items.Add(copyName);
         menu.Items.Add(open);
 
-        // CrispSuite plugin actions
+                // CrispSuite plugin actions
         try
         {
             CrispDockPluginRuntime.Reload();
             bool isImage = File.Exists(item.FullPath) && new[] { ".png", ".jpg", ".jpeg", ".bmp", ".gif", ".webp" }.Contains(Path.GetExtension(item.FullPath).ToLowerInvariant());
-            if (CrispDockPluginRuntime.HasImageConverter && isImage)
+            bool hasImagesInShelf = _items.Any(x => File.Exists(x.FullPath) && new[] { ".png", ".jpg", ".jpeg", ".bmp", ".gif", ".webp" }.Contains(Path.GetExtension(x.FullPath).ToLowerInvariant()));
+
+            if (CrispDockPluginRuntime.HasSmartCompressorPdf)
             {
                 menu.Items.Add(new ToolStripSeparator());
-                var toPng = new ToolStripMenuItem("Als PNG konvertieren (Plugin)");
-                toPng.Click += (_, _) => { var outp = CrispDockPluginRuntime.ConvertImage(item.FullPath, "png"); if (outp != null) { AddFilesFromPaths(new[] { outp }); try { _dragAllButton.Text = "Konvertiert ✓"; var t=new System.Windows.Forms.Timer{Interval=1800}; t.Tick+=(s,e)=>{t.Stop();t.Dispose(); _dragAllButton.Text="Alle ziehen";}; t.Start(); } catch { }; } };
-                var toJpg = new ToolStripMenuItem("Als JPG konvertieren (Plugin)");
-                toJpg.Click += (_, _) => { var outp = CrispDockPluginRuntime.ConvertImage(item.FullPath, "jpg"); if (outp != null) { AddFilesFromPaths(new[] { outp }); try { _dragAllButton.Text = "Konvertiert ✓"; var t=new System.Windows.Forms.Timer{Interval=1800}; t.Tick+=(s,e)=>{t.Stop();t.Dispose(); _dragAllButton.Text="Alle ziehen";}; t.Start(); } catch { }; } };
-                menu.Items.Add(toPng);
-                menu.Items.Add(toJpg);
+                var compress = new ToolStripMenuItem("Bilder komprimieren (Web-Optimiert)");
+                compress.Enabled = hasImagesInShelf;
+                compress.Click += (_, _) => CompressShelfImages();
+                menu.Items.Add(compress);
+
+                var pdf = new ToolStripMenuItem("Zu einer PDF zusammenfügen");
+                pdf.Enabled = hasImagesInShelf;
+                pdf.Click += (_, _) => MergeShelfToPdf();
+                menu.Items.Add(pdf);
             }
+            else
+            {
+                if (CrispDockPluginRuntime.HasImageConverter && isImage)
+                {
+                    menu.Items.Add(new ToolStripSeparator());
+                    var toPng = new ToolStripMenuItem("Als PNG konvertieren (Plugin)");
+                    toPng.Click += (_, _) => { var outp = CrispDockPluginRuntime.ConvertImage(item.FullPath, "png"); if (outp != null) { AddFilesFromPaths(new[] { outp }); ShowShelfStatus("Konvertiert ✓"); } };
+                    var toJpg = new ToolStripMenuItem("Als JPG konvertieren (Plugin)");
+                    toJpg.Click += (_, _) => { var outp = CrispDockPluginRuntime.ConvertImage(item.FullPath, "jpg"); if (outp != null) { AddFilesFromPaths(new[] { outp }); ShowShelfStatus("Konvertiert ✓"); } };
+                    menu.Items.Add(toPng);
+                    menu.Items.Add(toJpg);
+                }
+                if (CrispDockPluginRuntime.HasPdfMerger)
+                {
+                    menu.Items.Add(new ToolStripSeparator());
+                    var bundle = new ToolStripMenuItem("Alle Items als ZIP bündeln (Plugin)");
+                    bundle.Click += (_, _) => { var outp = CrispDockPluginRuntime.MergeToZip(_items.Select(x => x.FullPath)); if (outp != null) { AddFilesFromPaths(new[] { outp }); ShowShelfStatus("ZIP erstellt ✓"); } };
+                    menu.Items.Add(bundle);
+                    bool allImages = _items.Count > 0 && _items.All(x => File.Exists(x.FullPath) && new[] { ".png", ".jpg", ".jpeg", ".bmp", ".gif", ".webp" }.Contains(Path.GetExtension(x.FullPath).ToLowerInvariant()));
+                    if (allImages)
+                    {
+                        var pdf = new ToolStripMenuItem("Alle Bilder als PDF zusammenfassen (Plugin)");
+                        pdf.Click += (_, _) => { var outp = CrispDockPluginRuntime.MergeImagesToPdf(_items.Select(x => x.FullPath)); if (outp != null) { AddFilesFromPaths(new[] { outp }); ShowShelfStatus("PDF erstellt ✓"); } };
+                        menu.Items.Add(pdf);
+                    }
+                }
+            }
+
             if (CrispDockPluginRuntime.HasHashBase64 && File.Exists(item.FullPath))
             {
                 var hash = new ToolStripMenuItem("SHA256 + Base64 kopieren (Plugin)");
-                hash.Click += (_, _) => { var sha = CrispDockPluginRuntime.CopyHashOrBase64(item.FullPath); if (sha != null) try { _dragAllButton.Text = "Hash kopiert ✓"; var t=new System.Windows.Forms.Timer{Interval=1800}; t.Tick+=(s,e)=>{t.Stop();t.Dispose(); _dragAllButton.Text="Alle ziehen";}; t.Start(); } catch { }; };
+                hash.Click += (_, _) => { var sha = CrispDockPluginRuntime.CopyHashOrBase64(item.FullPath); if (sha != null) ShowShelfStatus("Hash kopiert ✓"); };
                 menu.Items.Add(hash);
-            }
-            if (CrispDockPluginRuntime.HasPdfMerger)
-            {
-                menu.Items.Add(new ToolStripSeparator());
-                var bundle = new ToolStripMenuItem("Alle Items als ZIP bündeln (Plugin)");
-                bundle.Click += (_, _) => { var outp = CrispDockPluginRuntime.MergeToZip(_items.Select(x => x.FullPath)); if (outp != null) { AddFilesFromPaths(new[] { outp }); try { _dragAllButton.Text = "ZIP erstellt ✓"; var t=new System.Windows.Forms.Timer{Interval=1800}; t.Tick+=(s,e)=>{t.Stop();t.Dispose(); _dragAllButton.Text="Alle ziehen";}; t.Start(); } catch { }; } };
-                menu.Items.Add(bundle);
-                bool allImages = _items.Count > 0 && _items.All(x => File.Exists(x.FullPath) && new[] { ".png", ".jpg", ".jpeg", ".bmp", ".gif", ".webp" }.Contains(Path.GetExtension(x.FullPath).ToLowerInvariant()));
-                if (allImages)
-                {
-                    var pdf = new ToolStripMenuItem("Alle Bilder als PDF zusammenfassen (Plugin)");
-                    pdf.Click += (_, _) => { var outp = CrispDockPluginRuntime.MergeImagesToPdf(_items.Select(x => x.FullPath)); if (outp != null) { AddFilesFromPaths(new[] { outp }); try { _dragAllButton.Text = "PDF erstellt ✓"; var t=new System.Windows.Forms.Timer{Interval=1800}; t.Tick+=(s,e)=>{t.Stop();t.Dispose(); _dragAllButton.Text="Alle ziehen";}; t.Start(); } catch { }; } };
-                    menu.Items.Add(pdf);
-                }
             }
         }
         catch { }
-
         menu.Items.Add(new ToolStripSeparator());
         menu.Items.Add(remove);
         menu.Show(screenPoint);
@@ -2168,6 +2268,35 @@ public sealed class ShelfForm : Form
         try { Close(); } catch { }
     }
 
+    private void UpdatePluginQuickActions()
+    {
+        bool show = CrispDockPluginRuntime.HasSmartCompressorPdf;
+        if (_pluginCompressBtn != null) _pluginCompressBtn.Visible = show;
+        if (_pluginPdfBtn != null) _pluginPdfBtn.Visible = show;
+        _bottomPanel.Height = show ? 154 : 118;
+        LayoutBottomControls();
+    }
+
+    private void DrawPluginActionButton(Graphics g, Panel panel, string text, bool hover)
+    {
+        g.SmoothingMode = System.Drawing.Drawing2D.SmoothingMode.AntiAlias;
+        var r = new Rectangle(0, 0, panel.Width - 1, panel.Height - 1);
+        var bg = hover ? Color.FromArgb(40, 255, 255, 255) : Color.FromArgb(22, 255, 255, 255);
+        var border = Color.FromArgb(55, 255, 255, 255);
+        using var b = new SolidBrush(bg);
+        using var p = new Pen(border);
+        using var path = new System.Drawing.Drawing2D.GraphicsPath();
+        int rad = 8; int d = rad * 2;
+        path.AddArc(r.X, r.Y, d, d, 180, 90);
+        path.AddArc(r.Right - d, r.Y, d, d, 270, 90);
+        path.AddArc(r.Right - d, r.Bottom - d, d, d, 0, 90);
+        path.AddArc(r.X, r.Bottom - d, d, d, 90, 90);
+        path.CloseFigure();
+        g.FillPath(b, path);
+        g.DrawPath(p, path);
+        TextRenderer.DrawText(g, text, new Font("Segoe UI", 8.5f, FontStyle.Regular), r, Color.FromArgb(230, 240, 242, 248), TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter | TextFormatFlags.EndEllipsis);
+    }
+
     private void LayoutBottomControls()
     {
         if (_dragAllButton is null || _zipButton is null || _clearButton is null) return;
@@ -2186,6 +2315,17 @@ public sealed class ShelfForm : Form
 
         _clearButton.Location = new Point(pad + btnWidth + gap, 66);
         _clearButton.Size = new Size(rightBtnWidth, 34);
+
+        if (_pluginCompressBtn != null && _pluginPdfBtn != null && _pluginCompressBtn.Visible)
+        {
+            int y = 108;
+            int w = (contentWidth - gap) / 2;
+            int rw = contentWidth - w - gap;
+            _pluginCompressBtn.Location = new Point(pad, y);
+            _pluginCompressBtn.Size = new Size(w, 30);
+            _pluginPdfBtn.Location = new Point(pad + w + gap, y);
+            _pluginPdfBtn.Size = new Size(rw, 30);
+        }
     }
 
     protected override void OnResize(EventArgs e)
