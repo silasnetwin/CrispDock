@@ -61,6 +61,7 @@ CrispDock is built for the small but constant friction of moving files between f
 - **Light/Dark mode** (Apple-inspired light theme, switchable in settings)
 - **Auto-close after drag-out** (optional)
 - **Run at startup** (optional, `HKCU\...\Run`)
+- **Uninstall from tray** (optionally removes local settings/data)
 - Settings saved locally in `%AppData%\CrispDock\settings.json`
 
 ## Workflow

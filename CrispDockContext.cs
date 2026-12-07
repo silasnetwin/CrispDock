@@ -79,13 +79,15 @@ internal sealed class CrispDockContext : ApplicationContext
     {
         const uint CMD_OPEN = 1;
         const uint CMD_SETTINGS = 2;
-        const uint CMD_EXIT = 3;
+        const uint CMD_UNINSTALL = 3;
+        const uint CMD_EXIT = 4;
 
         string hotkey = _settings.HotkeyEnabled ? $"\t{_settings.HotkeyDisplay}" : string.Empty;
         var selected = NativeTrayMenu.Show(_menuOwner.Handle,
             new NativeTrayMenu.MenuItem(CMD_OPEN, $"Shelf öffnen{hotkey}"),
             new NativeTrayMenu.MenuItem(0, string.Empty, Separator: true),
             new NativeTrayMenu.MenuItem(CMD_SETTINGS, "Einstellungen..."),
+            new NativeTrayMenu.MenuItem(CMD_UNINSTALL, "Deinstallieren..."),
             new NativeTrayMenu.MenuItem(0, string.Empty, Separator: true),
             new NativeTrayMenu.MenuItem(CMD_EXIT, "Beenden")
         );
@@ -94,10 +96,10 @@ internal sealed class CrispDockContext : ApplicationContext
         {
             case CMD_OPEN: ShowShelfAtCursor(); break;
             case CMD_SETTINGS: OpenSettings(); break;
+            case CMD_UNINSTALL: UninstallApp(); break;
             case CMD_EXIT: ExitApp(); break;
         }
     }
-
 
     private void OnShakeDetected(Point screenPoint)
     {
@@ -178,6 +180,92 @@ internal sealed class CrispDockContext : ApplicationContext
         // menu is native Win32 popup (built on demand)
     }
 
+    private void UninstallApp()
+    {
+        if (_exitRequested) return;
+
+        bool removeData = false;
+        try
+        {
+            var page = new TaskDialogPage
+            {
+                Caption = "CrispDock",
+                Heading = "CrispDock deinstallieren?",
+                Text = "Die Autostart-Registrierung wird entfernt. Optional können auch alle lokalen Daten gelöscht werden.",
+                Icon = TaskDialogIcon.Warning,
+                SizeToContent = true,
+                Verification = new TaskDialogVerificationCheckBox("Alle lokalen Daten löschen (%AppData%\\CrispDock)")
+                {
+                    Checked = false
+                }
+            };
+
+            var btnUninstall = new TaskDialogCommandLinkButton("Deinstallieren", "CrispDock beenden und vom System entfernen.");
+            var btnCancel = new TaskDialogCommandLinkButton("Abbrechen");
+            page.Buttons.Add(btnUninstall);
+            page.Buttons.Add(btnCancel);
+            page.DefaultButton = btnCancel;
+
+            var result = TaskDialog.ShowDialog(_menuOwner.Handle, page);
+            if (result != btnUninstall)
+                return;
+
+            removeData = page.Verification?.Checked == true;
+        }
+        catch
+        {
+            var confirm = MessageBox.Show(_menuOwner,
+                "CrispDock deinstallieren?\n\nJa = deinstallieren und alle lokalen Daten löschen\nNein = nur deinstallieren\nAbbrechen = nichts tun",
+                "CrispDock",
+                MessageBoxButtons.YesNoCancel,
+                MessageBoxIcon.Warning,
+                MessageBoxDefaultButton.Button3);
+
+            if (confirm == DialogResult.Cancel) return;
+            removeData = confirm == DialogResult.Yes;
+        }
+
+        // Remove autostart
+        try
+        {
+            using var key = Microsoft.Win32.Registry.CurrentUser.OpenSubKey(@"Software\Microsoft\Windows\CurrentVersion\Run", writable: true);
+            key?.DeleteValue("CrispDock", throwOnMissingValue: false);
+        }
+        catch { }
+
+        // Remove local data
+        if (removeData)
+        {
+            try
+            {
+                var dir = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), "CrispDock");
+                if (Directory.Exists(dir))
+                    Directory.Delete(dir, recursive: true);
+            }
+            catch { }
+        }
+
+        // Schedule self-delete of the running exe (best effort)
+        try
+        {
+            string? exe = Environment.ProcessPath;
+            if (!string.IsNullOrWhiteSpace(exe) && File.Exists(exe))
+            {
+                var psi = new System.Diagnostics.ProcessStartInfo
+                {
+                    FileName = "cmd.exe",
+                    Arguments = "/C ping 127.0.0.1 -n 3 > nul & del /f /q \"" + exe + "\"",
+                    CreateNoWindow = true,
+                    UseShellExecute = false,
+                    WindowStyle = System.Diagnostics.ProcessWindowStyle.Hidden
+                };
+                System.Diagnostics.Process.Start(psi);
+            }
+        }
+        catch { }
+
+        ExitApp();
+    }
     private void ExitApp()
     {
         if (_exitRequested) return;
