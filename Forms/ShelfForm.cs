@@ -1336,6 +1336,7 @@ public sealed class ShelfForm : Form
         row.MouseDown += ItemRow_MouseDown;
         row.MouseMove += ItemRow_MouseMove;
         row.MouseUp += (_, _) => _dragStartPending = false;
+        row.DoubleClick += (_, _) => { _dragStartPending = false; ShowItemPreview(item); };
         row.MouseWheel += ItemsHost_MouseWheel;
         removeBtn.MouseWheel += ItemsHost_MouseWheel;
 
@@ -1420,6 +1421,215 @@ public sealed class ShelfForm : Form
         }
         catch (Exception ex) { Debug.WriteLine("DragOut failed: " + ex); }
         finally { _dragOutInProgress = false; }
+    }
+    private static readonly HashSet<string> TextPreviewExtensions = new(StringComparer.OrdinalIgnoreCase)
+    {
+        ".txt", ".md", ".markdown", ".log", ".json", ".xml", ".csv", ".tsv", ".ini", ".cfg", ".conf",
+        ".yml", ".yaml", ".toml", ".ps1", ".psm1", ".psd1", ".bat", ".cmd", ".sh", ".zsh", ".bash",
+        ".cs", ".csx", ".js", ".mjs", ".ts", ".tsx", ".jsx", ".html", ".htm", ".css", ".scss", ".less",
+        ".py", ".java", ".c", ".cpp", ".h", ".hpp", ".go", ".rs", ".rb", ".php", ".sql", ".vue", ".svelte",
+        ".gitignore", ".gitattributes", ".editorconfig", ".env", ".url", ".lnk.txt", ".reg"
+    };
+
+    private static bool IsTextPreviewable(ShelfItem item)
+    {
+        if (Directory.Exists(item.FullPath)) return false;
+        if (string.IsNullOrWhiteSpace(item.FullPath) || !File.Exists(item.FullPath)) return false;
+        string ext = Path.GetExtension(item.FullPath);
+        if (!string.IsNullOrEmpty(ext) && TextPreviewExtensions.Contains(ext)) return true;
+
+        // Fallback: small unknown files that look like text
+        try
+        {
+            var fi = new FileInfo(item.FullPath);
+            if (fi.Length > 256 * 1024) return false;
+            using var fs = File.OpenRead(item.FullPath);
+            var buf = new byte[Math.Min(4096, (int)fi.Length)];
+            int read = fs.Read(buf, 0, buf.Length);
+            if (read <= 0) return true;
+            int controls = 0;
+            for (int i = 0; i < read; i++)
+            {
+                byte b = buf[i];
+                if (b == 0) return false; // binary
+                if (b < 32 && b != 9 && b != 10 && b != 13) controls++;
+            }
+            return controls <= read / 20;
+        }
+        catch { return false; }
+    }
+
+    private void ShowItemPreview(ShelfItem item)
+    {
+        if (item == null) return;
+
+        // Folders: open in Explorer
+        if (Directory.Exists(item.FullPath))
+        {
+            try { Process.Start(new ProcessStartInfo(item.FullPath) { UseShellExecute = true }); } catch { }
+            return;
+        }
+
+        if (!IsTextPreviewable(item))
+        {
+            // Convenience: for non-text files, open normally
+            try { if (File.Exists(item.FullPath)) Process.Start(new ProcessStartInfo(item.FullPath) { UseShellExecute = true }); } catch { }
+            return;
+        }
+
+        string text;
+        try
+        {
+            const int maxChars = 200_000;
+            using var fs = new FileStream(item.FullPath, FileMode.Open, FileAccess.Read, FileShare.ReadWrite);
+            using var reader = new StreamReader(fs, detectEncodingFromByteOrderMarks: true);
+            char[] buffer = new char[maxChars];
+            int read = reader.ReadBlock(buffer, 0, buffer.Length);
+            text = new string(buffer, 0, read);
+            if (!reader.EndOfStream) text += "\r\n\r\n… (Vorschau gekürzt)";
+        }
+        catch (Exception ex)
+        {
+            MessageBox.Show(this, "Datei konnte nicht gelesen werden:\n\n" + ex.Message, "CrispDock", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+            return;
+        }
+
+        ShowTextPreviewWindow(item.DisplayName, item.FullPath, text);
+    }
+
+    private void ShowTextPreviewWindow(string title, string path, string content)
+    {
+        var bg = Bg;
+        var fg = Text1;
+        var fg2 = Text2;
+        var card = CardBg;
+        var border = Border;
+
+        var form = new Form
+        {
+            Text = "CrispDock – Vorschau",
+            StartPosition = FormStartPosition.CenterParent,
+            Size = new Size(760, 560),
+            MinimumSize = new Size(420, 320),
+            BackColor = bg,
+            ForeColor = fg,
+            ShowInTaskbar = false,
+            KeyPreview = true,
+            Icon = this.Icon
+        };
+
+        var header = new Panel
+        {
+            Dock = DockStyle.Top,
+            Height = 56,
+            BackColor = bg,
+            Padding = new Padding(16, 10, 16, 8)
+        };
+
+        var titleLabel = new Label
+        {
+            Text = title,
+            Font = new Font("Segoe UI Semibold", 12f, FontStyle.Bold),
+            ForeColor = fg,
+            AutoSize = false,
+            Dock = DockStyle.Top,
+            Height = 24
+        };
+
+        var pathLabel = new Label
+        {
+            Text = path,
+            Font = new Font("Segoe UI", 8.5f, FontStyle.Regular),
+            ForeColor = fg2,
+            AutoSize = false,
+            Dock = DockStyle.Top,
+            Height = 18
+        };
+
+        header.Controls.Add(pathLabel);
+        header.Controls.Add(titleLabel);
+
+        var body = new Panel
+        {
+            Dock = DockStyle.Fill,
+            BackColor = bg,
+            Padding = new Padding(16, 0, 16, 16)
+        };
+
+        var box = new TextBox
+        {
+            Multiline = true,
+            ReadOnly = true,
+            ScrollBars = ScrollBars.Both,
+            WordWrap = false,
+            Dock = DockStyle.Fill,
+            BackColor = card,
+            ForeColor = fg,
+            BorderStyle = BorderStyle.FixedSingle,
+            Font = new Font("Cascadia Mono", 9.5f, FontStyle.Regular),
+            Text = content.Replace("\r\n", "\n").Replace("\n", Environment.NewLine),
+            HideSelection = false
+        };
+
+        // Fallback font if Cascadia Mono is missing
+        try { _ = box.Font.Height; } catch { box.Font = new Font("Consolas", 9.5f, FontStyle.Regular); }
+
+        var footer = new Panel
+        {
+            Dock = DockStyle.Bottom,
+            Height = 48,
+            BackColor = bg,
+            Padding = new Padding(16, 8, 16, 8)
+        };
+
+        var openBtn = new Button
+        {
+            Text = "Extern öffnen",
+            AutoSize = true,
+            Anchor = AnchorStyles.Right | AnchorStyles.Top,
+            FlatStyle = FlatStyle.Flat,
+            BackColor = SecondaryBtnBg,
+            ForeColor = SecondaryBtnText
+        };
+        openBtn.FlatAppearance.BorderColor = SecondaryBtnBorder;
+        openBtn.Click += (_, _) =>
+        {
+            try { Process.Start(new ProcessStartInfo(path) { UseShellExecute = true }); } catch { }
+        };
+
+        var closeBtn = new Button
+        {
+            Text = "Schließen",
+            AutoSize = true,
+            Anchor = AnchorStyles.Right | AnchorStyles.Top,
+            FlatStyle = FlatStyle.Flat,
+            BackColor = SecondaryBtnBg,
+            ForeColor = SecondaryBtnText
+        };
+        closeBtn.FlatAppearance.BorderColor = SecondaryBtnBorder;
+        closeBtn.Click += (_, _) => form.Close();
+
+        // layout footer buttons
+        footer.Controls.Add(openBtn);
+        footer.Controls.Add(closeBtn);
+        footer.Layout += (_, _) =>
+        {
+            closeBtn.Location = new Point(footer.ClientSize.Width - closeBtn.Width - 10, 8);
+            openBtn.Location = new Point(closeBtn.Left - openBtn.Width - 8, 8);
+        };
+
+        body.Controls.Add(box);
+        form.Controls.Add(body);
+        form.Controls.Add(footer);
+        form.Controls.Add(header);
+
+        form.KeyDown += (_, e) =>
+        {
+            if (e.KeyCode == Keys.Escape) { form.Close(); e.Handled = true; }
+        };
+
+        form.Shown += (_, _) => { box.SelectionStart = 0; box.SelectionLength = 0; };
+        form.Show(this);
     }
     private void PackAsZip()
     {

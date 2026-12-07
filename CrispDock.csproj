@@ -9,7 +9,7 @@
     <ApplicationIcon>app.ico</ApplicationIcon>
     <AssemblyName>CrispDock</AssemblyName>
     <RootNamespace>CrispDock</RootNamespace>
-    <Version>1.0.4</Version>
+    <Version>1.0.5</Version>
     <Product>CrispDock</Product>
     <Description>Floating drag-and-drop shelf for Windows 11</Description>
     <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
