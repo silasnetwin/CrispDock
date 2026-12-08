@@ -68,6 +68,53 @@ CrispDock is built for the small but constant friction of moving files between f
 - **Uninstall from tray** (optionally removes local settings/data)
 - Settings saved locally in `%AppData%\CrispDock\settings.json`
 
+### CrispSuite Plugins
+
+CrispDock includes a zero-idle, JSON-driven plugin host. It watches
+`%AppData%\CrispSuite\active-plugins.json` with a debounced `FileSystemWatcher`
+and loads entries where:
+
+- `targetApp` is `"CrispDock"`
+- `enabled` is `true`
+- `entryType` is `"workflow"` or `"action"`
+
+Active plugins appear as quick-action buttons at the bottom of the shelf once
+files have been collected, and as extra entries in an item's right-click menu.
+Every shelf file path is passed to the plugin as `{files}`.
+
+Plugin scripts and tools live in:
+
+```text
+%AppData%\CrispSuite\plugins\<id>\
+```
+
+Supported `scriptOrPayload` actions:
+
+```json
+{ "action": "powershell", "scriptFile": "upload.ps1" }
+{ "action": "process", "file": "ffmpeg.exe", "args": "-i {file} output.mp4" }
+{ "action": "openUrl", "url": "https://example.com/?path={file:uri}" }
+{ "action": "copyText", "text": "{files}" }
+```
+
+- `powershell` runs the `.ps1` hidden from the plugin folder and appends all
+  shelf paths as arguments (or replaces `{files}` inside `args`).
+- `process` starts an external CLI tool or executable with `{files}` arguments.
+- `openUrl` and `copyText` are standard quick actions.
+
+Example `active-plugins.json` entry:
+
+```json
+{
+  "id": "crispdock-upload",
+  "name": "Upload to Server",
+  "targetApp": "CrispDock",
+  "entryType": "action",
+  "enabled": true,
+  "scriptOrPayload": "{\"action\":\"powershell\",\"scriptFile\":\"upload.ps1\"}"
+}
+```
+
 ## Workflow
 
 1. Start dragging files (or press the global hotkey).
@@ -162,6 +209,8 @@ CrispDock/
 ├─ Forms/                  # Shelf UI and settings window
 ├─ Settings/               # Settings model and JSON persistence
 ├─ tools/                  # Icon generation helper
+├─ DynamicPluginService.cs # JSON-driven CrispSuite plugin host
+├─ PluginRuntime.cs        # Built-in shelf actions (convert, compress, hash)
 ├─ CrispDockContext.cs     # Tray app context / wiring
 └─ Program.cs              # App entry point
 ```

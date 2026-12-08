@@ -442,6 +442,7 @@ internal sealed class CrispDockContext : ApplicationContext
     {
         try { _mouseHook.Dispose(); } catch { }
         try { _hotkeyManager.Dispose(); } catch { }
+        try { DynamicPluginService.Instance.Dispose(); } catch { }
 
         try
         {
