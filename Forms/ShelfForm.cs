@@ -1,4 +1,4 @@
-﻿using System.Diagnostics;
+using System.Diagnostics;
 using System.Drawing.Drawing2D;
 using System.Drawing.Imaging;
 using System.IO.Compression;
@@ -108,22 +108,11 @@ public sealed class ShelfForm : Form
     // Bottom actions
     private readonly Panel _bottomPanel;
     private readonly Panel _dragAllButton;
-    private Panel? _pluginCompressBtn;
-    private Panel? _pluginPdfBtn;
-    private bool _pluginCompressHover;
-    private bool _pluginPdfHover;
     private readonly Panel _pluginsMenuBtn;
     private bool _pluginsMenuBtnHover;
     private List<DockPluginDefinition> _dynamicPlugins = new();
-    private Action? _legacyPluginRuntimeChangedHandler;
     private const int PluginMenuRowHeight = 36;
-    private static readonly HashSet<string> LegacyShelfPluginIds = new(StringComparer.OrdinalIgnoreCase)
-    {
-        "crispdock-webp-convert",
-        "crispdock-image-compressor-pdf",
-        "crispdock-pdf-merge",
-        "crispdock-base64-hash"
-    };
+
     private readonly Panel _zipButton;
     private readonly Panel _clearButton;
 
@@ -300,21 +289,6 @@ public sealed class ShelfForm : Form
         _bottomPanel.Controls.Add(_zipButton);
         _bottomPanel.Controls.Add(_clearButton);
 
-        _pluginCompressBtn = new Panel { Height = 30, Width = 140, BackColor = Color.Transparent, Cursor = Cursors.Hand, Visible = false };
-        _pluginCompressBtn.Paint += (_, e) => DrawPluginActionButton(e.Graphics, _pluginCompressBtn!, "Bilder komprimieren", _pluginCompressHover);
-        _pluginCompressBtn.MouseEnter += (_, _) => { _pluginCompressHover = true; _pluginCompressBtn!.Invalidate(); };
-        _pluginCompressBtn.MouseLeave += (_, _) => { _pluginCompressHover = false; _pluginCompressBtn!.Invalidate(); };
-        _pluginCompressBtn.Click += (_, _) => CompressShelfImages();
-
-        _pluginPdfBtn = new Panel { Height = 30, Width = 120, BackColor = Color.Transparent, Cursor = Cursors.Hand, Visible = false };
-        _pluginPdfBtn.Paint += (_, e) => DrawPluginActionButton(e.Graphics, _pluginPdfBtn!, "PDF zusammenfügen", _pluginPdfHover);
-        _pluginPdfBtn.MouseEnter += (_, _) => { _pluginPdfHover = true; _pluginPdfBtn!.Invalidate(); };
-        _pluginPdfBtn.MouseLeave += (_, _) => { _pluginPdfHover = false; _pluginPdfBtn!.Invalidate(); };
-        _pluginPdfBtn.Click += (_, _) => MergeShelfToPdf();
-
-        _bottomPanel.Controls.Add(_pluginCompressBtn);
-        _bottomPanel.Controls.Add(_pluginPdfBtn);
-
         _pluginsMenuBtn = new Panel
         {
             Height = 30,
@@ -327,13 +301,10 @@ public sealed class ShelfForm : Form
         _pluginsMenuBtn.MouseLeave += (_, _) => { _pluginsMenuBtnHover = false; _pluginsMenuBtn.Invalidate(); };
         _pluginsMenuBtn.Click += (_, _) => ShowPluginsMenu(_pluginsMenuBtn);
         _bottomPanel.Controls.Add(_pluginsMenuBtn);
-
         Controls.Add(_contentHost);
         Controls.Add(_bottomPanel);
         Controls.Add(_header);
 
-        _legacyPluginRuntimeChangedHandler = () => { try { BeginInvoke(new Action(UpdatePluginQuickActions)); } catch { } };
-        CrispDockPluginRuntime.Changed += _legacyPluginRuntimeChangedHandler;
         DynamicPluginService.Instance.EnsureStarted();
         DynamicPluginService.Instance.Changed += DynamicPluginService_Changed;
 
@@ -342,7 +313,6 @@ public sealed class ShelfForm : Form
 
         KeyDown += ShelfForm_KeyDown;
         UpdateEmptyState();
-        UpdatePluginQuickActions();
         UpdateDynamicPluginActions();
     }
 
@@ -390,13 +360,6 @@ public sealed class ShelfForm : Form
         _fadeTimer?.Dispose();
         _fadeTimer = null;
         try { DynamicPluginService.Instance.Changed -= DynamicPluginService_Changed; } catch { }
-        try
-        {
-            if (_legacyPluginRuntimeChangedHandler != null)
-                CrispDockPluginRuntime.Changed -= _legacyPluginRuntimeChangedHandler;
-        }
-        catch { }
-        _legacyPluginRuntimeChangedHandler = null;
         // Lazy host: release the watcher again when the shelf goes away (zero-UI-idle).
         try { DynamicPluginService.Instance.Dispose(); } catch { }
         base.OnFormClosed(e);
@@ -1727,7 +1690,7 @@ public sealed class ShelfForm : Form
             Padding = new Padding(4),
             BackColor = light ? Color.FromArgb(255, 255, 255) : Color.FromArgb(22, 22, 24),
             ForeColor = light ? Color.FromArgb(28, 28, 30) : Color.FromArgb(245, 245, 247),
-            Renderer = new ToolStripProfessionalRenderer(new DockPluginMenuColorTable(light))
+            Renderer = new DockPluginMenuRenderer(light)
         };
 
         var rename = new ToolStripMenuItem("Umbenennen...");
@@ -2332,14 +2295,6 @@ public sealed class ShelfForm : Form
         try { Close(); } catch { }
     }
 
-    private void UpdatePluginQuickActions()
-    {
-        bool show = CrispDockPluginRuntime.HasSmartCompressorPdf;
-        if (_pluginCompressBtn != null) _pluginCompressBtn.Visible = show;
-        if (_pluginPdfBtn != null) _pluginPdfBtn.Visible = show;
-        RecalculateBottomPanel();
-    }
-
     private void DynamicPluginService_Changed()
     {
         if (IsDisposed || !IsHandleCreated) return;
@@ -2354,7 +2309,8 @@ public sealed class ShelfForm : Form
         try
         {
             next = DynamicPluginService.Instance.Snapshot()
-                .Where(p => !IsLegacyHandled(p.Id))
+                .GroupBy(p => (p.Id ?? p.Name ?? string.Empty).Trim(), StringComparer.OrdinalIgnoreCase)
+                .Select(g => g.First())
                 .ToList();
         }
         catch
@@ -2370,9 +2326,6 @@ public sealed class ShelfForm : Form
         }
         RecalculateBottomPanel();
     }
-
-    private static bool IsLegacyHandled(string? id)
-        => !string.IsNullOrWhiteSpace(id) && LegacyShelfPluginIds.Contains(id);
 
     private bool ShouldShowPluginsMenuButton()
         => _dynamicPlugins.Count > 0 && _items.Count > 0;
@@ -2399,7 +2352,7 @@ public sealed class ShelfForm : Form
             Padding = new Padding(4),
             BackColor = light ? Color.FromArgb(255, 255, 255) : Color.FromArgb(22, 22, 24),
             ForeColor = light ? Color.FromArgb(28, 28, 30) : Color.FromArgb(245, 245, 247),
-            Renderer = new ToolStripProfessionalRenderer(new DockPluginMenuColorTable(light))
+            Renderer = new DockPluginMenuRenderer(light)
         };
 
         foreach (var plugin in plugins)
@@ -2453,12 +2406,27 @@ public sealed class ShelfForm : Form
         public override Color MenuItemSelectedGradientEnd => MenuItemSelected;
         public override Color MenuItemPressedGradientBegin => MenuItemSelected;
         public override Color MenuItemPressedGradientEnd => MenuItemSelected;
-        public override Color ToolStripDropDownBackground => _light ? Color.FromArgb(255, 255, 255) : Color.FromArgb(22, 22, 24);
+        public override Color ToolStripDropDownBackground => _light ? Color.FromArgb(255, 255, 255) : Color.FromArgb(36, 36, 40);
         public override Color ImageMarginGradientBegin => ToolStripDropDownBackground;
         public override Color ImageMarginGradientMiddle => ToolStripDropDownBackground;
         public override Color ImageMarginGradientEnd => ToolStripDropDownBackground;
         public override Color SeparatorDark => _light ? Color.FromArgb(229, 229, 234) : Color.FromArgb(58, 58, 62);
         public override Color SeparatorLight => SeparatorDark;
+    }
+
+    private sealed class DockPluginMenuRenderer : ToolStripProfessionalRenderer
+    {
+        public DockPluginMenuRenderer(bool light) : base(new DockPluginMenuColorTable(light))
+        {
+            RoundedEdges = false;
+        }
+
+        protected override void OnRenderToolStripBorder(ToolStripRenderEventArgs e)
+        {
+            using var pen = new Pen(((DockPluginMenuColorTable)ColorTable).MenuBorder);
+            var r = new Rectangle(0, 0, e.AffectedBounds.Width - 1, e.AffectedBounds.Height - 1);
+            e.Graphics.DrawRectangle(pen, r);
+        }
     }
 
     private void RunDynamicPlugin(DockPluginDefinition plugin)
@@ -2495,12 +2463,10 @@ public sealed class ShelfForm : Form
     {
         if (_bottomPanel == null) return;
 
-        bool legacyVisible = _pluginCompressBtn?.Visible == true;
         bool pluginsVisible = ShouldShowPluginsMenuButton();
         if (_pluginsMenuBtn != null) _pluginsMenuBtn.Visible = pluginsVisible;
 
-        int rows = (legacyVisible ? 1 : 0) + (pluginsVisible ? 1 : 0);
-        _bottomPanel.Height = 118 + rows * PluginMenuRowHeight;
+        _bottomPanel.Height = 118 + (pluginsVisible ? PluginMenuRowHeight : 0);
         LayoutBottomControls();
         _bottomPanel.Invalidate();
     }
@@ -2508,9 +2474,18 @@ public sealed class ShelfForm : Form
     private void DrawPluginActionButton(Graphics g, Panel panel, string text, bool hover)
     {
         g.SmoothingMode = System.Drawing.Drawing2D.SmoothingMode.AntiAlias;
+        g.TextRenderingHint = System.Drawing.Text.TextRenderingHint.ClearTypeGridFit;
+
+        bool light = IsLight;
+        var bgColor = light
+            ? (hover ? Color.FromArgb(234, 234, 238) : Color.FromArgb(242, 242, 247))   // #F2F2F7
+            : (hover ? Color.FromArgb(44, 44, 48) : Color.FromArgb(36, 36, 40));        // #242428
+        var borderColor = light ? Color.FromArgb(209, 209, 214) : Color.FromArgb(52, 52, 58); // #D1D1D6 / #34343A
+        var textColor = light ? Color.FromArgb(29, 29, 31) : Color.FromArgb(245, 245, 247);    // #1D1D1F / #F5F5F7
+
         var r = new Rectangle(0, 0, panel.Width - 1, panel.Height - 1);
-        using var b = new SolidBrush(hover ? SecondaryBtnHoverBg : SecondaryBtnBg);
-        using var p = new Pen(SecondaryBtnBorder);
+        using var b = new SolidBrush(bgColor);
+        using var p = new Pen(borderColor);
         using var path = new System.Drawing.Drawing2D.GraphicsPath();
         int rad = 8; int d = rad * 2;
         path.AddArc(r.X, r.Y, d, d, 180, 90);
@@ -2521,7 +2496,7 @@ public sealed class ShelfForm : Form
         g.FillPath(b, path);
         g.DrawPath(p, path);
         using var font = new Font("Segoe UI", 8.5f, FontStyle.Regular);
-        TextRenderer.DrawText(g, text, font, r, SecondaryBtnText, TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter | TextFormatFlags.EndEllipsis);
+        TextRenderer.DrawText(g, text, font, r, textColor, TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter | TextFormatFlags.EndEllipsis);
     }
 
     private void LayoutBottomControls()
@@ -2544,18 +2519,6 @@ public sealed class ShelfForm : Form
         _clearButton.Size = new Size(rightBtnWidth, 34);
 
         int pluginTop = 108;
-        bool legacyVisible = _pluginCompressBtn != null && _pluginPdfBtn != null && _pluginCompressBtn.Visible;
-        if (legacyVisible)
-        {
-            int w = (contentWidth - gap) / 2;
-            int rw = contentWidth - w - gap;
-            _pluginCompressBtn!.Location = new Point(pad, pluginTop);
-            _pluginCompressBtn.Size = new Size(w, 30);
-            _pluginPdfBtn!.Location = new Point(pad + w + gap, pluginTop);
-            _pluginPdfBtn.Size = new Size(rw, 30);
-            pluginTop += PluginMenuRowHeight;
-        }
-
         if (_pluginsMenuBtn != null)
         {
             bool show = ShouldShowPluginsMenuButton();
