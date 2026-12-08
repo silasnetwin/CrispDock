@@ -112,12 +112,11 @@ public sealed class ShelfForm : Form
     private Panel? _pluginPdfBtn;
     private bool _pluginCompressHover;
     private bool _pluginPdfHover;
-    private readonly Panel _dynamicPluginsPanel;
-    private readonly List<Panel> _dynamicPluginButtons = new();
+    private readonly Panel _pluginsMenuBtn;
+    private bool _pluginsMenuBtnHover;
     private List<DockPluginDefinition> _dynamicPlugins = new();
     private Action? _legacyPluginRuntimeChangedHandler;
-    private const int DynamicPluginRowHeight = 36;
-    private const int MaxDynamicPluginQuickButtons = 6;
+    private const int PluginMenuRowHeight = 36;
     private static readonly HashSet<string> LegacyShelfPluginIds = new(StringComparer.OrdinalIgnoreCase)
     {
         "crispdock-webp-convert",
@@ -316,12 +315,18 @@ public sealed class ShelfForm : Form
         _bottomPanel.Controls.Add(_pluginCompressBtn);
         _bottomPanel.Controls.Add(_pluginPdfBtn);
 
-        _dynamicPluginsPanel = new Panel
+        _pluginsMenuBtn = new Panel
         {
-            BackColor = Bg,
+            Height = 30,
+            BackColor = Color.Transparent,
+            Cursor = Cursors.Hand,
             Visible = false
         };
-        _bottomPanel.Controls.Add(_dynamicPluginsPanel);
+        _pluginsMenuBtn.Paint += (_, e) => DrawPluginActionButton(e.Graphics, _pluginsMenuBtn, GetPluginsMenuLabel(), _pluginsMenuBtnHover);
+        _pluginsMenuBtn.MouseEnter += (_, _) => { _pluginsMenuBtnHover = true; _pluginsMenuBtn.Invalidate(); };
+        _pluginsMenuBtn.MouseLeave += (_, _) => { _pluginsMenuBtnHover = false; _pluginsMenuBtn.Invalidate(); };
+        _pluginsMenuBtn.Click += (_, _) => ShowPluginsMenu(_pluginsMenuBtn);
+        _bottomPanel.Controls.Add(_pluginsMenuBtn);
 
         Controls.Add(_contentHost);
         Controls.Add(_bottomPanel);
@@ -1177,6 +1182,7 @@ public sealed class ShelfForm : Form
         _dropZone.Visible = !hasItems;
         _itemsHost.Visible = hasItems;
         _bottomPanel.Visible = hasItems; // hide bottom actions completely when empty
+        if (hasItems) RecalculateBottomPanel();
         _header.Invalidate();
     }
 
@@ -1713,8 +1719,16 @@ public sealed class ShelfForm : Form
 
     private void ShowItemContextMenu(ShelfItem item, Point screenPoint)
     {
-        var menu = new ContextMenuStrip();
-        menu.Renderer = new ToolStripProfessionalRenderer();
+        bool light = IsLight;
+        var menu = new ContextMenuStrip
+        {
+            ShowImageMargin = false,
+            ShowCheckMargin = false,
+            Padding = new Padding(4),
+            BackColor = light ? Color.FromArgb(255, 255, 255) : Color.FromArgb(22, 22, 24),
+            ForeColor = light ? Color.FromArgb(28, 28, 30) : Color.FromArgb(245, 245, 247),
+            Renderer = new ToolStripProfessionalRenderer(new DockPluginMenuColorTable(light))
+        };
 
         var rename = new ToolStripMenuItem("Umbenennen...");
         rename.Click += (_, _) => PromptRenameItem(item);
@@ -1752,14 +1766,14 @@ public sealed class ShelfForm : Form
             if (CrispDockPluginRuntime.HasSmartCompressorPdf)
             {
                 menu.Items.Add(new ToolStripSeparator());
-                var compress = new ToolStripMenuItem("Bilder komprimieren (Web-Optimiert)");
+                var compress = new ToolStripMenuItem("Bilder komprimieren (Web-Optimiert)".Replace("&", "&&"));
                 compress.Enabled = hasImagesInShelf;
-                compress.Click += (_, _) => CompressShelfImages();
+                compress.Click += (_, _) => { if (IsDisposed || Disposing) return; BeginInvoke(new Action(CompressShelfImages)); };
                 menu.Items.Add(compress);
 
-                var pdf = new ToolStripMenuItem("Zu einer PDF zusammenfügen");
+                var pdf = new ToolStripMenuItem("Zu einer PDF zusammenfügen".Replace("&", "&&"));
                 pdf.Enabled = hasImagesInShelf;
-                pdf.Click += (_, _) => MergeShelfToPdf();
+                pdf.Click += (_, _) => { if (IsDisposed || Disposing) return; BeginInvoke(new Action(MergeShelfToPdf)); };
                 menu.Items.Add(pdf);
             }
             else
@@ -1767,24 +1781,24 @@ public sealed class ShelfForm : Form
                 if (CrispDockPluginRuntime.HasImageConverter && isImage)
                 {
                     menu.Items.Add(new ToolStripSeparator());
-                    var toPng = new ToolStripMenuItem("Als PNG konvertieren (Plugin)");
-                    toPng.Click += (_, _) => { var outp = CrispDockPluginRuntime.ConvertImage(item.FullPath, "png"); if (outp != null) { AddFilesFromPaths(new[] { outp }); ShowShelfStatus("Konvertiert ✓"); } };
-                    var toJpg = new ToolStripMenuItem("Als JPG konvertieren (Plugin)");
-                    toJpg.Click += (_, _) => { var outp = CrispDockPluginRuntime.ConvertImage(item.FullPath, "jpg"); if (outp != null) { AddFilesFromPaths(new[] { outp }); ShowShelfStatus("Konvertiert ✓"); } };
+                    var toPng = new ToolStripMenuItem("Als PNG konvertieren (Plugin)".Replace("&", "&&"));
+                    toPng.Click += (_, _) => { if (IsDisposed || Disposing) return; BeginInvoke(new Action(() => { var outp = CrispDockPluginRuntime.ConvertImage(item.FullPath, "png"); if (outp != null) { AddFilesFromPaths(new[] { outp }); ShowShelfStatus("Konvertiert"); } })); };
+                    var toJpg = new ToolStripMenuItem("Als JPG konvertieren (Plugin)".Replace("&", "&&"));
+                    toJpg.Click += (_, _) => { if (IsDisposed || Disposing) return; BeginInvoke(new Action(() => { var outp = CrispDockPluginRuntime.ConvertImage(item.FullPath, "jpg"); if (outp != null) { AddFilesFromPaths(new[] { outp }); ShowShelfStatus("Konvertiert"); } })); };
                     menu.Items.Add(toPng);
                     menu.Items.Add(toJpg);
                 }
                 if (CrispDockPluginRuntime.HasPdfMerger)
                 {
                     menu.Items.Add(new ToolStripSeparator());
-                    var bundle = new ToolStripMenuItem("Alle Items als ZIP bündeln (Plugin)");
-                    bundle.Click += (_, _) => { var outp = CrispDockPluginRuntime.MergeToZip(_items.Select(x => x.FullPath)); if (outp != null) { AddFilesFromPaths(new[] { outp }); ShowShelfStatus("ZIP erstellt ✓"); } };
+                    var bundle = new ToolStripMenuItem("Alle Items als ZIP bündeln (Plugin)".Replace("&", "&&"));
+                    bundle.Click += (_, _) => { if (IsDisposed || Disposing) return; BeginInvoke(new Action(() => { var outp = CrispDockPluginRuntime.MergeToZip(_items.Select(x => x.FullPath)); if (outp != null) { AddFilesFromPaths(new[] { outp }); ShowShelfStatus("ZIP erstellt"); } })); };
                     menu.Items.Add(bundle);
                     bool allImages = _items.Count > 0 && _items.All(x => File.Exists(x.FullPath) && new[] { ".png", ".jpg", ".jpeg", ".bmp", ".gif", ".webp" }.Contains(Path.GetExtension(x.FullPath).ToLowerInvariant()));
                     if (allImages)
                     {
-                        var pdf = new ToolStripMenuItem("Alle Bilder als PDF zusammenfassen (Plugin)");
-                        pdf.Click += (_, _) => { var outp = CrispDockPluginRuntime.MergeImagesToPdf(_items.Select(x => x.FullPath)); if (outp != null) { AddFilesFromPaths(new[] { outp }); ShowShelfStatus("PDF erstellt ✓"); } };
+                        var pdf = new ToolStripMenuItem("Alle Bilder als PDF zusammenfassen (Plugin)".Replace("&", "&&"));
+                        pdf.Click += (_, _) => { if (IsDisposed || Disposing) return; BeginInvoke(new Action(() => { var outp = CrispDockPluginRuntime.MergeImagesToPdf(_items.Select(x => x.FullPath)); if (outp != null) { AddFilesFromPaths(new[] { outp }); ShowShelfStatus("PDF erstellt"); } })); };
                         menu.Items.Add(pdf);
                     }
                 }
@@ -1792,8 +1806,8 @@ public sealed class ShelfForm : Form
 
             if (CrispDockPluginRuntime.HasHashBase64 && File.Exists(item.FullPath))
             {
-                var hash = new ToolStripMenuItem("SHA256 + Base64 kopieren (Plugin)");
-                hash.Click += (_, _) => { var sha = CrispDockPluginRuntime.CopyHashOrBase64(item.FullPath); if (sha != null) ShowShelfStatus("Hash kopiert ✓"); };
+                var hash = new ToolStripMenuItem("SHA256 + Base64 kopieren (Plugin)".Replace("&", "&&"));
+                hash.Click += (_, _) => { if (IsDisposed || Disposing) return; BeginInvoke(new Action(() => { var sha = CrispDockPluginRuntime.CopyHashOrBase64(item.FullPath); if (sha != null) ShowShelfStatus("Hash kopiert"); })); };
                 menu.Items.Add(hash);
             }
         }
@@ -1802,18 +1816,21 @@ public sealed class ShelfForm : Form
         if (_dynamicPlugins.Count > 0)
         {
             menu.Items.Add(new ToolStripSeparator());
-            foreach (var plugin in _dynamicPlugins)
+            foreach (var plugin in _dynamicPlugins.GroupBy(p => (p.Id ?? p.Name ?? string.Empty).Trim(), StringComparer.OrdinalIgnoreCase).Select(g => g.First()))
             {
                 var captured = plugin;
-                var pluginItem = new ToolStripMenuItem(
-                    string.IsNullOrWhiteSpace(captured.Name) ? captured.Id : captured.Name);
-                pluginItem.Click += (_, _) => RunDynamicPlugin(captured);
+                var label = string.IsNullOrWhiteSpace(captured.Name) ? (captured.Id ?? "Plugin") : captured.Name;
+                var pluginItem = new ToolStripMenuItem(label.Replace("&", "&&"));
+                pluginItem.Click += (_, _) => { if (IsDisposed || Disposing) return; BeginInvoke(new Action(() => { if (IsDisposed || Disposing) return; RunDynamicPlugin(captured); })); };
                 menu.Items.Add(pluginItem);
             }
         }
 
         menu.Items.Add(new ToolStripSeparator());
         menu.Items.Add(remove);
+        foreach (ToolStripItem mi in menu.Items)
+            if (mi is ToolStripMenuItem ts) ts.Text = ts.Text.Replace("&", "&&");
+        menu.Closed += (_, _) => { try { BeginInvoke(new Action(() => { try { if (!menu.IsDisposed) menu.Dispose(); } catch { } })); } catch { try { if (!menu.IsDisposed) menu.Dispose(); } catch { } } };
         menu.Show(screenPoint);
     }
 
@@ -2346,97 +2363,102 @@ public sealed class ShelfForm : Form
         }
 
         _dynamicPlugins = next;
-        RebuildDynamicPluginButtons();
+        if (_pluginsMenuBtn != null)
+        {
+            _pluginsMenuBtn.Visible = ShouldShowPluginsMenuButton();
+            _pluginsMenuBtn.Invalidate();
+        }
         RecalculateBottomPanel();
     }
 
     private static bool IsLegacyHandled(string? id)
         => !string.IsNullOrWhiteSpace(id) && LegacyShelfPluginIds.Contains(id);
 
-    private int QuickDynamicPluginCount
-        => _dynamicPlugins.Count > MaxDynamicPluginQuickButtons
-            ? MaxDynamicPluginQuickButtons - 1
-            : _dynamicPlugins.Count;
+    private bool ShouldShowPluginsMenuButton()
+        => _dynamicPlugins.Count > 0 && _items.Count > 0;
 
-    private bool HasDynamicPluginOverflow
-        => _dynamicPlugins.Count > MaxDynamicPluginQuickButtons;
-
-    private int DynamicPluginButtonCount
-        => QuickDynamicPluginCount + (HasDynamicPluginOverflow ? 1 : 0);
-
-    private int DynamicPluginRowCount()
-        => (DynamicPluginButtonCount + 1) / 2;
-
-    private void RebuildDynamicPluginButtons()
+    private string GetPluginsMenuLabel()
     {
-        if (_dynamicPluginsPanel == null) return;
-
-        foreach (var button in _dynamicPluginButtons)
-        {
-            try { _dynamicPluginsPanel.Controls.Remove(button); } catch { }
-            button.Dispose();
-        }
-        _dynamicPluginButtons.Clear();
-
-        for (int i = 0; i < QuickDynamicPluginCount; i++)
-        {
-            var plugin = _dynamicPlugins[i];
-            var button = CreateDynamicPluginButton(plugin, overflow: false);
-            _dynamicPluginsPanel.Controls.Add(button);
-            _dynamicPluginButtons.Add(button);
-        }
-
-        if (HasDynamicPluginOverflow)
-        {
-            var button = CreateDynamicPluginButton(null, overflow: true);
-            _dynamicPluginsPanel.Controls.Add(button);
-            _dynamicPluginButtons.Add(button);
-        }
+        int count = _dynamicPlugins.Count;
+        return count <= 0 ? "Plugins" : $"Plugins ({count})";
     }
 
-    private Panel CreateDynamicPluginButton(DockPluginDefinition? plugin, bool overflow)
+    private void ShowPluginsMenu(Control anchor)
     {
-        var button = new Panel
+        var plugins = _dynamicPlugins
+            .GroupBy(p => (p.Id ?? p.Name ?? string.Empty).Trim(), StringComparer.OrdinalIgnoreCase)
+            .Select(g => g.First())
+            .ToList();
+        if (plugins.Count == 0) return;
+
+        bool light = IsLight;
+        var menu = new ContextMenuStrip
         {
-            Height = 30,
-            BackColor = Color.Transparent,
-            Cursor = Cursors.Hand,
-            Tag = plugin
+            ShowImageMargin = false,
+            ShowCheckMargin = false,
+            Padding = new Padding(4),
+            BackColor = light ? Color.FromArgb(255, 255, 255) : Color.FromArgb(22, 22, 24),
+            ForeColor = light ? Color.FromArgb(28, 28, 30) : Color.FromArgb(245, 245, 247),
+            Renderer = new ToolStripProfessionalRenderer(new DockPluginMenuColorTable(light))
         };
 
-        string text = overflow
-            ? $"Weitere ({_dynamicPlugins.Count})…"
-            : (plugin != null && !string.IsNullOrWhiteSpace(plugin.Name) ? plugin.Name : plugin?.Id ?? "Plugin");
-
-        bool hover = false;
-        button.Paint += (_, e) => DrawPluginActionButton(e.Graphics, button, text, hover);
-        button.MouseEnter += (_, _) => { hover = true; button.Invalidate(); };
-        button.MouseLeave += (_, _) => { hover = false; button.Invalidate(); };
-        button.Click += (_, _) =>
-        {
-            if (overflow) ShowDynamicPluginsMenu(button);
-            else if (plugin != null) RunDynamicPlugin(plugin);
-        };
-
-        return button;
-    }
-
-    private void ShowDynamicPluginsMenu(Control anchor)
-    {
-        var menu = new ContextMenuStrip();
-        menu.Renderer = new ToolStripProfessionalRenderer();
-
-        foreach (var plugin in _dynamicPlugins)
+        foreach (var plugin in plugins)
         {
             var captured = plugin;
-            var item = new ToolStripMenuItem(
-                string.IsNullOrWhiteSpace(captured.Name) ? captured.Id : captured.Name);
-            item.Click += (_, _) => RunDynamicPlugin(captured);
+            var label = string.IsNullOrWhiteSpace(captured.Name) ? (captured.Id ?? "Plugin") : captured.Name;
+            var item = new ToolStripMenuItem(label.Replace("&", "&&"))
+            {
+                ForeColor = light ? Color.FromArgb(28, 28, 30) : Color.FromArgb(245, 245, 247),
+                Font = new Font("Segoe UI", 9.5f, FontStyle.Regular),
+                Padding = new Padding(6, 2, 6, 2)
+            };
+            item.Click += (_, _) =>
+            {
+                if (IsDisposed || Disposing) return;
+                BeginInvoke(new Action(() =>
+                {
+                    if (IsDisposed || Disposing) return;
+                    RunDynamicPlugin(captured);
+                }));
+            };
             menu.Items.Add(item);
         }
 
-        menu.Closed += (_, _) => menu.Dispose();
+        menu.Closed += (_, _) =>
+        {
+            try
+            {
+                BeginInvoke(new Action(() =>
+                {
+                    try { if (!menu.IsDisposed) menu.Dispose(); } catch { }
+                }));
+            }
+            catch
+            {
+                try { if (!menu.IsDisposed) menu.Dispose(); } catch { }
+            }
+        };
+
         menu.Show(anchor, new Point(0, anchor.Height + 2));
+    }
+
+    private sealed class DockPluginMenuColorTable : ProfessionalColorTable
+    {
+        private readonly bool _light;
+        public DockPluginMenuColorTable(bool light) { _light = light; UseSystemColors = false; }
+        public override Color MenuBorder => _light ? Color.FromArgb(209, 209, 214) : Color.FromArgb(52, 52, 58);
+        public override Color MenuItemBorder => Color.Transparent;
+        public override Color MenuItemSelected => _light ? Color.FromArgb(242, 242, 247) : Color.FromArgb(52, 52, 58);
+        public override Color MenuItemSelectedGradientBegin => MenuItemSelected;
+        public override Color MenuItemSelectedGradientEnd => MenuItemSelected;
+        public override Color MenuItemPressedGradientBegin => MenuItemSelected;
+        public override Color MenuItemPressedGradientEnd => MenuItemSelected;
+        public override Color ToolStripDropDownBackground => _light ? Color.FromArgb(255, 255, 255) : Color.FromArgb(22, 22, 24);
+        public override Color ImageMarginGradientBegin => ToolStripDropDownBackground;
+        public override Color ImageMarginGradientMiddle => ToolStripDropDownBackground;
+        public override Color ImageMarginGradientEnd => ToolStripDropDownBackground;
+        public override Color SeparatorDark => _light ? Color.FromArgb(229, 229, 234) : Color.FromArgb(58, 58, 62);
+        public override Color SeparatorLight => SeparatorDark;
     }
 
     private void RunDynamicPlugin(DockPluginDefinition plugin)
@@ -2474,8 +2496,11 @@ public sealed class ShelfForm : Form
         if (_bottomPanel == null) return;
 
         bool legacyVisible = _pluginCompressBtn?.Visible == true;
-        int rows = (legacyVisible ? 1 : 0) + DynamicPluginRowCount();
-        _bottomPanel.Height = 118 + rows * DynamicPluginRowHeight;
+        bool pluginsVisible = ShouldShowPluginsMenuButton();
+        if (_pluginsMenuBtn != null) _pluginsMenuBtn.Visible = pluginsVisible;
+
+        int rows = (legacyVisible ? 1 : 0) + (pluginsVisible ? 1 : 0);
+        _bottomPanel.Height = 118 + rows * PluginMenuRowHeight;
         LayoutBottomControls();
         _bottomPanel.Invalidate();
     }
@@ -2528,41 +2553,25 @@ public sealed class ShelfForm : Form
             _pluginCompressBtn.Size = new Size(w, 30);
             _pluginPdfBtn!.Location = new Point(pad + w + gap, pluginTop);
             _pluginPdfBtn.Size = new Size(rw, 30);
-            pluginTop += DynamicPluginRowHeight;
+            pluginTop += PluginMenuRowHeight;
         }
 
-        int dynamicRows = DynamicPluginRowCount();
-        if (_dynamicPluginsPanel != null)
+        if (_pluginsMenuBtn != null)
         {
-            _dynamicPluginsPanel.Visible = dynamicRows > 0;
-            _dynamicPluginsPanel.Location = new Point(pad, pluginTop);
-            _dynamicPluginsPanel.Size = new Size(
-                contentWidth,
-                dynamicRows > 0 ? dynamicRows * DynamicPluginRowHeight - 6 : 0);
-            LayoutDynamicPluginButtons(contentWidth);
+            bool show = ShouldShowPluginsMenuButton();
+            _pluginsMenuBtn.Visible = show;
+            if (show)
+            {
+                string label = GetPluginsMenuLabel();
+                int w = Math.Max(120, TextRenderer.MeasureText(label, new Font("Segoe UI", 8.5f, FontStyle.Regular), new Size(int.MaxValue, int.MaxValue), TextFormatFlags.NoPadding).Width + 28);
+                w = Math.Min(contentWidth, w);
+                _pluginsMenuBtn.Location = new Point(pad, pluginTop);
+                _pluginsMenuBtn.Size = new Size(w, 30);
+                _pluginsMenuBtn.Invalidate();
+            }
         }
     }
 
-    private void LayoutDynamicPluginButtons(int width)
-    {
-        if (_dynamicPluginButtons.Count == 0) return;
-
-        int gap = 8;
-        int half = (width - gap) / 2;
-        int second = width - half - gap;
-        int count = _dynamicPluginButtons.Count;
-
-        for (int i = 0; i < count; i++)
-        {
-            bool fullWidth = i == count - 1 && count % 2 == 1;
-            int buttonWidth = fullWidth ? width : (i % 2 == 0 ? half : second);
-            int x = fullWidth || i % 2 == 0 ? 0 : half + gap;
-            int y = (i / 2) * DynamicPluginRowHeight;
-
-            _dynamicPluginButtons[i].Location = new Point(x, y);
-            _dynamicPluginButtons[i].Size = new Size(buttonWidth, 30);
-        }
-    }
 
     protected override void OnResize(EventArgs e)
     {
