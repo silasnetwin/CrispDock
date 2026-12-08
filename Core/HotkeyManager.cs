@@ -18,6 +18,9 @@ public sealed class HotkeyManager : NativeWindow, IDisposable
 
     public event Action? HotkeyPressed;
 
+    /// <summary>Optional guard evaluated in the WM_HOTKEY handler (zero polling). Return true to ignore the hotkey.</summary>
+    public Func<bool>? ShouldSuppress { get; set; }
+
     public HotkeyManager()
     {
         CreateHandle(new CreateParams());
@@ -52,7 +55,12 @@ public sealed class HotkeyManager : NativeWindow, IDisposable
     {
         if (m.Msg == WM_HOTKEY && m.WParam.ToInt32() == HotkeyId)
         {
-            try { HotkeyPressed?.Invoke(); }
+            try
+            {
+                if (ShouldSuppress?.Invoke() == true)
+                    return;
+                HotkeyPressed?.Invoke();
+            }
             catch { /* swallow */ }
             return;
         }

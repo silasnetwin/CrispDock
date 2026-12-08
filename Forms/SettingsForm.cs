@@ -20,7 +20,7 @@ public sealed class SettingsForm : Form
     private static extern IntPtr SendMessage(IntPtr hWnd, int Msg, IntPtr wParam, IntPtr lParam);
 
     private readonly AppSettings _settings;
-    private readonly Action<AppSettings> _apply;
+    private readonly Func<AppSettings, bool> _apply;
     private readonly Action? _onCheckUpdates;
     private readonly Action? _onUninstall;
     private readonly string _versionText;
@@ -31,6 +31,7 @@ public sealed class SettingsForm : Form
     private readonly ToggleSwitch _autoStart;
     private readonly ToggleSwitch _autoUpdate;
     private readonly ToggleSwitch _hotkeyEnabled;
+    private readonly ToggleSwitch _suppressFullscreenToggle;
     private readonly HotkeyInputBox _hotkeyBox;
     private readonly RoundedButton _clearHotkeyBtn;
     private readonly SegmentedControl _themeControl;
@@ -66,7 +67,7 @@ public sealed class SettingsForm : Form
     private Color BtnBorder => IsLight ? Color.FromArgb(210, 210, 215) : Color.FromArgb(60, 74, 96);
     private Color HeaderSep => IsLight ? Color.FromArgb(220, 220, 225) : Color.FromArgb(36, 46, 62);
 
-    public SettingsForm(AppSettings settings, Action<AppSettings> apply, Action? onCheckUpdates = null, Action? onUninstall = null, string? versionText = null)
+    public SettingsForm(AppSettings settings, Func<AppSettings, bool> apply, Action? onCheckUpdates = null, Action? onUninstall = null, string? versionText = null)
     {
         _settings = settings;
         _apply = apply;
@@ -85,7 +86,7 @@ public sealed class SettingsForm : Form
         StartPosition = FormStartPosition.CenterScreen;
         ShowInTaskbar = false;
         AutoScaleMode = AutoScaleMode.Dpi;
-        ClientSize = new Size(560, 590);
+        ClientSize = new Size(560, 628);
         BackColor = Bg;
         ForeColor = Text1;
         Font = new Font("Segoe UI", 9.5f, FontStyle.Regular);
@@ -187,6 +188,9 @@ public sealed class SettingsForm : Form
         };
         y += 56;
 
+        _suppressFullscreenToggle = MakeToggle(new Point(24, y), settings.SuppressHotkeyInFullscreen, "Hotkeys in Vollbild-Spielen automatisch pausieren");
+        y += 38;
+
         _autoClose = MakeToggle(new Point(24, y), settings.AutoCloseAfterDragOut, "Shelf nach Drag-Out automatisch schließen"); y += 38;
         _autoStart = MakeToggle(new Point(24, y), settings.AutoStartEnabled, "Mit Windows starten (Autostart)"); y += 38;
         _autoUpdate = MakeToggle(new Point(24, y), settings.AutoUpdateEnabled, "Automatisch nach Updates suchen"); y += 46;
@@ -256,6 +260,7 @@ public sealed class SettingsForm : Form
         Controls.Add(hotkeyLabel);
         Controls.Add(_hotkeyBox);
         Controls.Add(_clearHotkeyBtn);
+        Controls.Add(_suppressFullscreenToggle);
         Controls.Add(_autoClose);
         Controls.Add(_autoStart);
         Controls.Add(_autoUpdate);
@@ -447,6 +452,7 @@ public sealed class SettingsForm : Form
         _clearHotkeyBtn.ApplyTheme(IsLight, primary: false, accent: Accent, accentText: AccentTextOn, bg: BtnBg, fg: BtnFg, border: BtnBorder);
         _shakeEnabled.ApplyTheme(IsLight, Accent);
         _hotkeyEnabled.ApplyTheme(IsLight, Accent);
+        _suppressFullscreenToggle.ApplyTheme(IsLight, Accent);
         _autoClose.ApplyTheme(IsLight, Accent);
         _autoStart.ApplyTheme(IsLight, Accent);
         _autoUpdate.ApplyTheme(IsLight, Accent);
@@ -507,6 +513,7 @@ public sealed class SettingsForm : Form
         _settings.AutoStartEnabled = _autoStart.Checked;
         _settings.AutoUpdateEnabled = _autoUpdate.Checked;
         _settings.HotkeyEnabled = _hotkeyEnabled.Checked;
+        _settings.SuppressHotkeyInFullscreen = _suppressFullscreenToggle.Checked;
         _settings.HotkeyModifiers = _capturedModifiers;
         _settings.HotkeyKey = _capturedKey;
         _settings.HotkeyDisplay = string.IsNullOrWhiteSpace(_capturedDisplay) ? _settings.HotkeyDisplay : _capturedDisplay;
@@ -525,7 +532,17 @@ public sealed class SettingsForm : Form
             return;
         }
 
-        _apply(_settings);
+        bool hotkeyOk = _apply(_settings);
+        if (!hotkeyOk && _settings.HotkeyEnabled)
+        {
+            MessageBox.Show(this,
+                "Der globale Hotkey konnte nicht registriert werden (möglicherweise belegt). Bitte in den Einstellungen einen anderen Hotkey wählen.",
+                "CrispDock",
+                MessageBoxButtons.OK,
+                MessageBoxIcon.Warning);
+            return;
+        }
+
         Close();
     }
 

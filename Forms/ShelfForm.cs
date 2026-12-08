@@ -648,7 +648,7 @@ public sealed class ShelfForm : Form
         using var sf = new StringFormat { Alignment = StringAlignment.Center, LineAlignment = StringAlignment.Near };
         var textRect = new RectangleF(rect.Left + 8, iconY + iconSize + 16, rect.Width - 16, 28);
         g.DrawString("Dateien hier ablegen", mainFont, mainBrush, textRect, sf);
-        var subRect = new RectangleF(rect.Left + 8, iconY + iconSize + 40, rect.Width - 16, 22);
+        var subRect = new RectangleF(rect.Left + 8, iconY + iconSize + 40, rect.Width - 16, 40);
         g.DrawString("Bilder, Links oder Ordner – Strg+V zum Einfügen", subFont, subBrush, subRect, sf);
 
         if (_dropZoneDragActive)

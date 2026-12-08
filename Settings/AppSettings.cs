@@ -16,6 +16,9 @@ public sealed class AppSettings
 
     public bool HotkeyEnabled { get; set; } = true;
 
+    /// <summary>Suppress global hotkey while a fullscreen app/game or presentation is active.</summary>
+    public bool SuppressHotkeyInFullscreen { get; set; } = true;
+
     /// <summary>Modifier flags for RegisterHotKey (MOD_CONTROL, MOD_SHIFT, MOD_ALT, MOD_WIN).</summary>
     public uint HotkeyModifiers { get; set; } = 0x0002 | 0x0004; // MOD_CONTROL | MOD_SHIFT
 

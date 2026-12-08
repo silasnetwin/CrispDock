@@ -17,6 +17,7 @@ internal sealed class CrispDockContext : ApplicationContext
     private SettingsForm? _settingsForm;
     private bool _exitRequested;
     private bool _updateCheckInFlight;
+    private bool _gameModeEnabled;
 
     public CrispDockContext(AppSettings settings)
     {
@@ -46,6 +47,7 @@ internal sealed class CrispDockContext : ApplicationContext
         _trayIcon.DoubleClick += (_, _) => ShowShelfAtCursor();
 
         _hotkeyManager = new HotkeyManager();
+        _hotkeyManager.ShouldSuppress = ShouldSuppressHotkey;
         _hotkeyManager.HotkeyPressed += OnHotkeyPressed;
 
         _mouseHook = new MouseHook();
@@ -84,6 +86,13 @@ internal sealed class CrispDockContext : ApplicationContext
         return SystemIcons.Application;
     }
 
+    private bool ShouldSuppressHotkey()
+    {
+        if (_gameModeEnabled) return true;
+        if (_settings.SuppressHotkeyInFullscreen && FullscreenGuard.IsFullscreenGameActive()) return true;
+        return false;
+    }
+
     private void ShowNativeMenu()
     {
         const uint CMD_OPEN = 1;
@@ -91,6 +100,7 @@ internal sealed class CrispDockContext : ApplicationContext
         const uint CMD_SETTINGS = 3;
         const uint CMD_UNINSTALL = 4;
         const uint CMD_EXIT = 5;
+        const uint CMD_GAMEMODE = 6;
 
         string hotkey = _settings.HotkeyEnabled ? $"\t{_settings.HotkeyDisplay}" : string.Empty;
         string updateLabel = _updateManager.AvailableUpdate != null
@@ -99,6 +109,7 @@ internal sealed class CrispDockContext : ApplicationContext
 
         var selected = NativeTrayMenu.Show(_menuOwner.Handle,
             new NativeTrayMenu.MenuItem(CMD_OPEN, $"Shelf öffnen{hotkey}"),
+            new NativeTrayMenu.MenuItem(CMD_GAMEMODE, "Spielmodus (Hotkeys pausieren)", Checked: _gameModeEnabled),
             new NativeTrayMenu.MenuItem(0, string.Empty, Separator: true),
             new NativeTrayMenu.MenuItem(CMD_UPDATE, updateLabel),
             new NativeTrayMenu.MenuItem(CMD_SETTINGS, "Einstellungen..."),
@@ -110,6 +121,7 @@ internal sealed class CrispDockContext : ApplicationContext
         switch (selected)
         {
             case CMD_OPEN: ShowShelfAtCursor(); break;
+            case CMD_GAMEMODE: _gameModeEnabled = !_gameModeEnabled; break;
             case CMD_UPDATE:
                 if (_updateManager.AvailableUpdate != null) InstallAvailableUpdateAsync();
                 else _ = CheckForUpdatesAsync(manual: true);
@@ -176,7 +188,7 @@ internal sealed class CrispDockContext : ApplicationContext
 
         _settingsForm = new SettingsForm(
             _settings,
-            ApplySettings,
+            ApplySettingsFromUi,
             onCheckUpdates: () => _ = CheckForUpdatesAsync(manual: true),
             onUninstall: () => { _settingsForm?.Close(); UninstallApp(); },
             versionText: Application.ProductVersion);
@@ -195,7 +207,12 @@ internal sealed class CrispDockContext : ApplicationContext
         ApplySettings(settings, save: false, showFeedback: true);
     }
 
-    private void ApplySettings(AppSettings settings, bool save, bool showFeedback = false)
+    private bool ApplySettingsFromUi(AppSettings settings)
+    {
+        return ApplySettings(settings, save: false, showFeedback: false);
+    }
+
+    private bool ApplySettings(AppSettings settings, bool save, bool showFeedback = false)
     {
         _settings = settings;
         Program.ApplyNativeMenuTheme(_settings.Theme);
@@ -213,10 +230,11 @@ internal sealed class CrispDockContext : ApplicationContext
 
         // Hotkey
         _hotkeyManager.Unregister();
+        bool hotkeyOk = true;
         if (_settings.HotkeyEnabled)
         {
-            bool ok = _hotkeyManager.Register(_settings.HotkeyModifiers, _settings.HotkeyKey);
-            if (!ok && showFeedback)
+            hotkeyOk = _hotkeyManager.Register(_settings.HotkeyModifiers, _settings.HotkeyKey);
+            if (!hotkeyOk && showFeedback)
             {
                 _trayIcon.ShowBalloonTip(2500, "CrispDock",
                     "Der globale Hotkey konnte nicht registriert werden. Bitte in den Einstellungen einen anderen wählen.",
@@ -231,6 +249,8 @@ internal sealed class CrispDockContext : ApplicationContext
         {
             try { SettingsStore.Save(_settings); } catch { /* ignore */ }
         }
+
+        return hotkeyOk;
     }
 
     private async Task CheckForUpdatesAsync(bool manual)
